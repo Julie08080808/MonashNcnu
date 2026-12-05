@@ -1,0 +1,125 @@
+// 正是遊戲介面
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Glitch Street - Multiplayer Arena</title>
+    <link rel="stylesheet" href="./css/style.css">
+    <link rel="stylesheet" href="./css/game.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+    <main class="lobby" id="lobby-screen">
+        <h1>Glitch Street</h1>
+
+        <section class="connection-card" aria-live="polite">
+            <span class="label">Supabase 連線狀態</span>
+            <p id="status" class="status">Connecting...</p>
+        </section>
+
+        <section class="lobby-card">
+            <label for="nickname">玩家暱稱</label>
+            <input id="nickname" type="text" maxlength="20" autocomplete="nickname" placeholder="輸入暱稱">
+
+            <div class="actions">
+                <button id="create-room" type="button">Create Room</button>
+
+                <div class="join-row">
+                    <input id="room-code" type="text" maxlength="6" autocomplete="off" placeholder="六碼房號">
+                    <button id="join-room" type="button">Join Room</button>
+                </div>
+            </div>
+
+            <p id="error-message" class="error" role="alert"></p>
+
+            <div class="room-info">
+                <span class="label">目前房號</span>
+                <strong id="current-room">尚未加入房間</strong>
+            </div>
+
+            <div class="players-section">
+                <h2>玩家名單</h2>
+                <ul id="player-list">
+                    <li class="empty">尚無玩家</li>
+                </ul>
+            </div>
+
+            <div id="host-controls" class="host-controls" hidden>
+                <button id="start-game" type="button" disabled>Start Game</button>
+                <p id="start-status" class="start-status">等待房主開始</p>
+            </div>
+        </section>
+    </main>
+
+    <main class="game-screen" id="game-screen" hidden>
+        <header class="game-header">
+            <div>
+                <span class="label">房號</span>
+                <strong id="game-room-code">---</strong>
+            </div>
+            <div>
+                <span class="label">玩家</span>
+                <strong id="game-nickname">未命名玩家</strong>
+            </div>
+            <div>
+                <span class="label">剩餘時間</span>
+                <strong id="game-time">05:00</strong>
+            </div>
+        </header>
+
+        <section class="arena" aria-label="遊戲區域">
+            <header class="arena-header">
+                <strong id="zone">霓虹夜市</strong>
+                <div class="arena-hero"><span id="heroName">角色</span> <strong id="hp">HP 100</strong></div>
+            </header>
+            <section id="game" aria-label="Three.js 遊戲畫面">
+                <div id="notice" role="status">正在載入遊戲場景…</div>
+            </section>
+            <div id="arena-controls" inert>
+                <section class="arena-controls" aria-label="移動與戰鬥控制">
+                    <div>
+                        <div class="arena-actions">
+                            <button id="atk" type="button">普攻 <span id="atkName"></span></button>
+                            <button id="skill" type="button">技能 <span id="skillName"></span></button>
+                        </div>
+                        <div class="arena-actions">
+                            <button type="button" data-element="fire">火</button>
+                            <button type="button" data-element="water">水</button>
+                            <button type="button" data-element="wood">木</button>
+                            <button id="jump" type="button">跳躍</button>
+                        </div>
+                        <small id="gameplay-status" aria-live="polite">WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能 · 1–3 元素</small>
+                    </div>
+                    <div id="joystick" aria-label="移動搖桿"><div id="knob"></div></div>
+                </section>
+                <section class="arena-tools" aria-label="鏡頭與畫質">
+                    <button id="zoom-in" type="button">拉近</button>
+                    <button id="zoom-out" type="button">拉遠</button>
+                    <button id="quality" type="button">畫質 <span id="qualityLabel"></span></button>
+                </section>
+            </div>
+        </section>
+        <div class="arena-match-tools">
+            <button id="test-finish-game" type="button" hidden>測試結束</button>
+        </div>
+    </main>
+
+    <main class="result-screen" id="result-screen" hidden>
+        <section class="result-card">
+            <h1>遊戲結束</h1>
+            <p>房間 <strong id="result-room-code">---</strong></p>
+            <p>戰績與勝負計算尚未實作</p>
+        </section>
+    </main>
+
+    <script type="module" src="./js/game-app.js"></script>
+</body>
+</html>

@@ -1,2 +1,7 @@
 # Local temporary testing files
 /tests/
+
+# Local environment files
+.env
+.env.*
+!.env.example

@@ -80,33 +80,44 @@ export class MazeEngine {
     this.cameraCtl.onZoom = () => this._updateProjection();
     this.offset = this.cameraCtl.offset;
     this.follow = this.cameraCtl.follow;
-    this.inputs = new InputManager(window);
-    this._unbindWheel = this.cameraCtl.bindWheel(container);
+    try {
+      const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(r.domElement);
 
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-    container.appendChild(r.domElement);
+      const pm = new THREE.PMREMGenerator(r);
+      const roomEnvironment = new RoomEnvironment();
+      try {
+        this.environmentTarget = pm.fromScene(roomEnvironment, .04);
+        this.scene.environment = this.environmentTarget.texture;
+      } finally {
+        roomEnvironment.dispose();
+        pm.dispose();
+      }
+      this.lights = new THREE.Group(); this.scene.add(this.lights);
+      const { theme: t, moon } = applyTheme(this.scene, theme, this.lights);
+      this.theme = t; this.moon = moon;
+      this.scene.environmentIntensity = t.envIntensity;
+      r.toneMappingExposure = t.exposure;
+      this.moonDir = new THREE.Vector3(...t.moonDir).normalize();
 
-    const pm = new THREE.PMREMGenerator(r);
-    this.scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
-    this.lights = new THREE.Group(); this.scene.add(this.lights);
-    const { theme: t, moon } = applyTheme(this.scene, theme, this.lights);
-    this.theme = t; this.moon = moon;
-    this.scene.environmentIntensity = t.envIntensity;
-    r.toneMappingExposure = t.exposure;
-    this.moonDir = new THREE.Vector3(...t.moonDir).normalize();
-
-    this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
-    this.players = new Map(); this.effects = []; this.facing = new THREE.Vector3(1, 0, 0);
-    this.lastAttack = -Infinity; this.lastSkill = -Infinity; this.timers = []; this.last = performance.now();
-    this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collision = null;
-    this.frameStats = { t: 0, n: 0, slow: 0 };
-    this._input = { axis: null, run: false, jump: false }; this._camGoal = new THREE.Vector3();
-    this.setQuality(quality);
-    this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container); this.resize();
-    r.setAnimationLoop(t2 => this.update(t2));
+      this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
+      this.players = new Map(); this.effects = []; this.facing = new THREE.Vector3(1, 0, 0);
+      this.lastAttack = -Infinity; this.lastSkill = -Infinity; this.timers = []; this.last = performance.now();
+      this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collision = null;
+      this.frameStats = { t: 0, n: 0, slow: 0 };
+      this._input = { axis: null, run: false, jump: false }; this._camGoal = new THREE.Vector3();
+      this.setQuality(quality);
+      this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container); this.resize();
+      this.inputs = new InputManager(window);
+      this._unbindWheel = this.cameraCtl.bindWheel(container);
+      r.setAnimationLoop(t2 => this.update(t2));
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
   }
 
   /* ---------------------------------------------------------------- quality / sizing */
@@ -672,9 +683,27 @@ export class MazeEngine {
   }
 
   destroy() {
-    this.renderer.setAnimationLoop(null); this.observer.disconnect();
-    this.inputs.dispose(); this._unbindWheel();
-    for (const p of this.players.values()) this._disposePlayer(p);
-    disposeGeometries(this.worldGroup); this.post?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove();
+    this.renderer?.setAnimationLoop(null);
+    this.observer?.disconnect();
+    this.inputs?.dispose();
+    this._unbindWheel?.();
+    for (const p of this.players?.values() ?? []) this._disposePlayer(p);
+    this.players?.clear();
+    for (const effect of this.effects ?? []) {
+      effect.mesh.removeFromParent();
+      effect.mesh.geometry?.dispose();
+      effect.mesh.material?.dispose?.();
+      effect.mesh.dispose?.();
+    }
+    this.effects = [];
+    this.timers = [];
+    disposeGeometries(this.worldGroup);
+    disposeGeometries(this.apron);
+    this.post?.dispose();
+    this.environmentTarget?.dispose();
+    this.moon?.shadow.dispose();
+    this.renderer?.dispose();
+    this.renderer?.forceContextLoss();
+    this.renderer?.domElement.remove();
   }
 }

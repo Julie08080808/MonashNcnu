@@ -36,3 +36,22 @@ The provided baseline was 21 passed, 0 failed, and 10 skipped. The local runner 
 Countdown displays depend on the device clock. PostgreSQL enforces the finish deadline. Completion requires a request from a connected client, and the player list can be stale while Realtime is unavailable.
 
 **Before production:** Review the server-side early host permission in `finish_game`. The development button appears only on `localhost` and `127.0.0.1`. An authenticated host who belongs to the room can still call the RPC directly before the deadline.
+
+## Unified game entry
+
+Serve the repository root with Live Server and open `/game.html`, for example `http://127.0.0.1:5500/game.html`. The original `index.html` lobby and `demo.html` arena remain tracked standalone entries. If local backups are needed, copy them to a separate locally ignored directory and leave the tracked files in place.
+
+`js/game-app.js` uses the existing Supabase client and controls the lobby, shared countdown, and result screen. It calls `initializeGame({ container, roomId, roomCode, userId, nickname, isHost, mapData, startedAt })` once when the playing room snapshot supplies the shared map. `destroyGame()` cancels unfinished loading, detaches controls, and destroys the renderer when the room changes or finishes.
+
+The arena uses the vendored Three.js build and `MazeEngine`. Its existing input manager handles movement, running, and jumps. The camera follows the player and accepts wheel or button zoom. Attack, skill, and element controls act on local practice targets. The integrated entry bypasses `RoomUI`, `GameSession`, and the standalone `LocalServer` and `NetClient` room flow.
+
+### Shared map format
+
+Integrated room creation stores `{ "template": "night_market", "seed": 20261205 }` in `rooms.map_data`. The adapter loads the existing `data/templates/night_market.json` SceneSpec, whose fields include `sceneId`, `sceneType`, `theme`, `buildings`, and `objects`. It passes that template and the shared seed to `generateWorld()`. The resulting WorldSpec contains `worldSize`, `objects`, `ground`, `regions`, and `spawnPoints` for `MazeEngine.loadMap()`. Older rooms with the lobby's `name`, `size`, and `spawn` placeholder use the same fixed template and seed. The placeholder lacks the WorldSpec fields and cannot be passed to the renderer directly.
+
+### Next integration
+
+- Use `MazeEngine.localState()`, `addPlayer({ remote: true })`, and `setRemoteState()` for pose replication. `net/protocol.js` and `NetClient` describe the existing message shapes and transport interface. Bind any future transport to authenticated Supabase room membership.
+- The engine's server-authority mode emits `netHits` and `netEffect`; the existing `game/rules.js` helpers can be reused to validate damage, effects, and rankings in a trusted backend. Authoritative results could then be written to `match_logs`.
+- A headless Chrome smoke test with two fixture identities verified lobby entry, matching maps, rendering, movement, combat controls, zoom, the shared countdown, and the result transition. The fixture delivered room updates locally.
+- A live two-profile test with the configured Supabase project still needs to verify membership, room updates, shared countdown and finish permissions. Remote positioning, shared damage, scores, and winners are future work.
