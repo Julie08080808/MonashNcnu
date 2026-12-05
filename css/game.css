@@ -1,0 +1,129 @@
+[hidden] {
+    display: none !important;
+}
+
+.arena {
+    --hero-color: #27bfaf;
+    overflow: hidden;
+    border: 1px solid #4d6b7a;
+    border-radius: 14px;
+    background: #122131;
+}
+
+.arena .arena-header,
+.arena .arena-controls,
+.arena .arena-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+}
+
+.arena .arena-header,
+.arena .arena-controls {
+    justify-content: space-between;
+}
+
+.arena .arena-header {
+    background: linear-gradient(#163146, #112435);
+}
+
+.arena #hp {
+    margin-inline-start: 8px;
+    color: #8ef1c4;
+}
+
+.arena #game {
+    position: relative;
+    width: 100%;
+    height: clamp(300px, 60dvh, 680px);
+    overflow: hidden;
+    background: #182b41;
+    touch-action: none;
+}
+
+.arena #game canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.arena #notice {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    text-align: center;
+    background: #0f1d2c;
+}
+
+.arena .arena-actions,
+.arena .arena-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.arena .arena-actions {
+    margin-block-end: 8px;
+}
+
+.arena button {
+    border: 1px solid #547183;
+    padding-inline: 10px;
+    background: linear-gradient(#294559, #20394b);
+    touch-action: manipulation;
+}
+
+.arena #atk,
+.arena #skill {
+    border-color: var(--hero-color);
+}
+
+.arena #gameplay-status {
+    display: block;
+    color: #b7cedc;
+}
+
+.arena #joystick {
+    position: relative;
+    flex: 0 0 auto;
+    width: clamp(74px, 20vw, 108px);
+    aspect-ratio: 1;
+    border: 2px solid #668395;
+    border-radius: 50%;
+    background: radial-gradient(#24445b, #122131);
+    touch-action: none;
+    user-select: none;
+}
+
+.arena #knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 38%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #a8c4d2;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.arena-match-tools #test-finish-game {
+    position: static;
+    width: auto;
+    margin-block: 8px;
+}
+/* ---- 角色選擇（大廳）---- */
+.hero-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.hero-pick strong { flex: 1; }
+.player-hero { font-size: 0.9em; opacity: 0.9; }
+
+/* 對戰 HUD 與拍照／道具面板的樣式在 css/room.css */
+
+/* ---- 結算 ---- */
+.result-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 14px; }
+.result-table caption { font-size: 18px; font-weight: 700; padding: 8px 0; color: #ffe6a6; }
+.result-table th, .result-table td { padding: 6px; border-bottom: 1px solid #2c4a5e; text-align: left; }

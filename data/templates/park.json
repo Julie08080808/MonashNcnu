@@ -1,0 +1,22 @@
+{
+  "sceneId": "park",
+  "sceneType": "park",
+  "theme": { "name": "stylized-neon", "groundColor": "#3e5447", "accentColor": "#7dffc3", "lightColor": "#b5ffd7" },
+  "buildings": [],
+  "objects": [
+    { "type": "fountain", "quantity": 1 },
+    { "type": "gazebo", "quantity": 1 },
+    { "type": "pond", "quantity": 1 },
+    { "type": "tree", "quantity": 24 },
+    { "type": "bush", "quantity": 12 },
+    { "type": "bench", "quantity": 8 },
+    { "type": "park_light", "quantity": 14 },
+    { "type": "flowerbed", "quantity": 6 },
+    { "type": "rock", "quantity": 7 },
+    { "type": "stone_lantern", "quantity": 4 },
+    { "type": "lantern_string", "quantity": 4 },
+    { "type": "trash_bin", "quantity": 2 },
+    { "type": "vending_machine", "quantity": 1 }
+  ],
+  "features": ["fountain_plaza", "glow_lights", "garden"]
+}

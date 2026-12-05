@@ -1,0 +1,34 @@
+{
+  "sceneId": "night_market",
+  "sceneType": "night_market",
+  "theme": { "name": "stylized-neon", "groundColor": "#48393f", "accentColor": "#ff6fc1", "lightColor": "#ffd46c" },
+  "buildings": [
+    { "variant": "noodle", "signText": "牛肉麵" },
+    { "variant": "tea", "signText": "珍珠奶茶" },
+    { "variant": "chicken", "signText": "炸雞排" },
+    { "variant": "hotel", "signText": "旅館" },
+    { "variant": "snack", "signText": "滷味" },
+    { "variant": "karaoke", "signText": "KTV" },
+    { "variant": "pharmacy", "signText": "藥局" },
+    { "variant": "laundry", "signText": "自助洗衣" }
+  ],
+  "objects": [
+    { "type": "stall", "quantity": 4 },
+    { "type": "food_cart", "quantity": 2 },
+    { "type": "table_set", "quantity": 7 },
+    { "type": "lantern", "quantity": 4 },
+    { "type": "signboard", "quantity": 4 },
+    { "type": "vending_machine", "quantity": 2 },
+    { "type": "goods_rack", "quantity": 2 },
+    { "type": "a_frame", "quantity": 3 },
+    { "type": "crate_stack", "quantity": 4 },
+    { "type": "scooter", "quantity": 7 },
+    { "type": "trash_bin", "quantity": 3 },
+    { "type": "traffic_cone", "quantity": 3 },
+    { "type": "planter", "quantity": 3 },
+    { "type": "power_box", "quantity": 2 },
+    { "type": "street_lamp", "quantity": 2 },
+    { "type": "lantern_string", "quantity": 6 }
+  ],
+  "features": ["lantern_strings", "food_stalls", "neon_signage"]
+}

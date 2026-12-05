@@ -6,6 +6,19 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/serve.js"],
       "port": 5173
+    },
+    {
+      "name": "glitch-arena",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["serve.py", "8766"],
+      "port": 8766
+    },
+    {
+      "name": "glitch-arena-hero",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["serve.py", "8781"],
+      "port": 8781,
+      "autoPort": false
     }
   ]
 }

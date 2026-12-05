@@ -1,0 +1,25 @@
+{
+  "_note": "對戰規則（A 設計）。標 TODO 的是暫定值，定案後直接改這裡；LocalServer 與前端都讀這份。",
+  "players": { "min": 2, "max": 6 },
+  "matchSeconds": 300,
+  "countdownSeconds": 3,
+  "hp": 100,
+  "spawnInvulnerableSeconds": 3,
+  "spawnLayout": "corners+edges",
+  "timeoutTiebreak": ["hpPercent", "damageDealt", "kills"],
+  "phaseTimeouts": { "scenePhoto": 90, "heroSelect": 40, "itemPhoto": 90 },
+  "allowDuplicateHeroes": true,
+  "maxItems": 3,
+  "fallbackItemWhenUnrecognized": true,
+  "capsules": {
+    "perPlayer": 2, "min": 4, "max": 12,
+    "hp": 60,
+    "respawnSeconds": 45,
+    "drop": "healOrItem",
+    "_todo": "TODO：膠囊被打倒的獎勵、是否重生，待 A 定案"
+  },
+  "friendlyFire": true,
+  "hitInvulnerableSeconds": 0,
+  "disconnectGraceSeconds": 30,
+  "netTickHz": 10
+}

@@ -15,3 +15,7 @@ node_modules/
 
 # 測試用照片（可能拍到人，B5-04：照片不存檔、不上傳）
 pic/
+
+# Local temporary testing files（組員）
+/tests/
+!.env.example
