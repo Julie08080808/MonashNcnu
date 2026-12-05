@@ -7,6 +7,26 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const fmt = ms => { const s = Math.max(0, Math.ceil((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const heroTag = id => { const c = CHARACTERS[id]; return c ? `<span class="hero-tag" style="--c:${c.color}">${esc(c.name)}</span>` : '<span class="hero-tag muted">未選</span>'; };
 const SCENE_LABEL = { night_market: '霓虹夜市', city: '霓虹都市', park: '幻光公園' };
+const TYPE_ZH = { tree: '樹', bush: '草叢', flowerbed: '花圃', hedge: '圍籬', planter: '盆栽', rock: '石頭', pond: '池塘', fountain: '噴水池', gazebo: '涼亭', bench: '長椅', stone_lantern: '石燈', lantern_string: '燈串', lantern: '燈籠', street_lamp: '路燈', traffic_light: '紅綠燈', utility_pole: '電線桿', bus_stop: '公車站', van: '車', scooter: '機車', traffic_cone: '三角錐', trash_bin: '垃圾桶', vending_machine: '販賣機', stall: '攤位', food_cart: '餐車', table_set: '桌椅', signboard: '招牌', a_frame: '立牌', goods_rack: '貨架', crate_stack: '箱子', power_box: '電箱', building: '建築' };
+/** 場地道具設定：房主勾選哪些道具會散落在場上、同時幾個；其他人只看得到結果 */
+function fieldPanel(s) {
+  const f = s.room?.field; if (!f) return '';
+  const all = s.itemTable.items, max = s.rules.fieldItems?.maxCount ?? 16;
+  if (!s.isHost) {
+    const names = all.filter(it => f.ids.includes(it.id)).map(it => `${it.icon}${it.name}`);
+    return `<div class="ro-field-items"><b>場地道具</b> <small class="muted">${f.count && names.length ? `場上同時 ${f.count} 個：${esc(names.join('、'))}` : '房主關閉了場地道具'}</small></div>`;
+  }
+  return `<div class="ro-field-items"><b>場地道具（房主設定）</b> <small class="muted">勾選會隨機散落在場上的道具，走過去就能撿</small>
+    <div class="fi-list">${all.map(it => `<label class="fi" style="--c:${esc(it.color)}"><input type="checkbox" data-fi="${esc(it.id)}" ${f.ids.includes(it.id) ? 'checked' : ''}>${esc(it.icon)} ${esc(it.name)}</label>`).join('')}</div>
+    <label class="fi-count">場上同時 <select data-fcount>${[0, 2, 4, 6, 8, 10, 12, 16].filter(n => n <= max).map(n => `<option ${n === f.count ? 'selected' : ''}>${n}</option>`).join('')}</select> 個 <button class="mini" data-fall="1">全選</button><button class="mini" data-fall="0">全不選</button></label></div>`;
+}
+/** 場景照片的辨識結果：照片裡認出什麼 → 場上放了什麼 */
+function sceneSummary(r) {
+  if (!r?.ok) return '';
+  const base = `<small class="ro-hint">場景風格：<b>${esc(SCENE_LABEL[r.templateType || r.spec?.sceneType] || '')}</b>${r.sceneType ? `（AI：${esc(r.sceneType)}）` : ''}${r.source === 'local' ? '（AI 沒回應，用照片顏色判斷）' : ''}</small>`;
+  if (!r.placed?.length) return base + (r.colors?.length ? `<small class="ro-hint">照片裡有：${esc(r.colors.join('、'))}（沒有對應的 3D 物件，只套用顏色）</small>` : '');
+  return base + `<ul class="ro-placed">${r.placed.map(p => `<li>${esc(p.name)} → ${esc(TYPE_ZH[p.type] || p.type)}${p.type === 'building' ? '' : ` ×${p.n}`}</li>`).join('')}</ul>`;
+}
 
 export class RoomUI {
   /** embedded：嵌在 index.html（B 的大廳之後）時給 { code }，大廳階段只顯示「連線中、自動開始」，不顯示 Bot 與分頁提示 */
@@ -75,10 +95,11 @@ export class RoomUI {
         break;
       case 'scenePhoto':
         body = (me?.sceneDone
-          ? '<p class="ro-wait">已上傳 ✓ 等待其他玩家…</p>'
+          ? `<p class="ro-wait">已上傳 ✓ 等待其他玩家…</p>${sceneSummary(s.sceneResult)}`
           : `<p>上傳一張照片，畫面中至少要有<b>兩種以上的元素</b>（物件 / 顏色）。所有人的照片會融合成對戰場景。</p>
              <div class="ro-actions"><label class="upload primary">📷 拍照 / 選擇圖片<input type="file" accept="image/*" data-a="scene"></label></div>
              <div class="ro-preview"></div>
+             <small class="ro-hint">照片會交給 AI 辨識（最多約 25 秒），連不上時改用照片顏色判斷。</small>
              <small class="ro-hint">測試用：<button class="mini" data-tpl="night_market">夜市</button><button class="mini" data-tpl="city">都市</button><button class="mini" data-tpl="park">公園</button>（直接使用預設模板）</small>`)
           + list(p => p.sceneDone ? '<b class="ok">已上傳</b>' : '<span class="muted">等待中</span>');
         break;
@@ -86,13 +107,18 @@ export class RoomUI {
         body = '<p class="ro-wait">已選好角色 ✓ 等待其他玩家…</p>' + list(p => heroTag(p.heroId));
         break;
       case 'itemPhoto': {
-        const items = me?.items || [], max = s.rules.maxItems;
-        body = `<p>拍攝最多 <b>${max}</b> 個道具。系統會依照顏色與特徵找到對應道具。</p>
-          <div class="ro-items">${[...Array(max)].map((_, i) => items[i]
-            ? `<div class="item-card"><span class="ic">${esc(items[i].icon || '◆')}</span><b>${esc(items[i].name)}</b><small>${esc(items[i].desc || '')}</small>${items[i].source?.colors?.length ? `<small class="muted">辨識：${esc(items[i].source.colors.join('、'))}</small>` : ''}${me.ready ? '' : `<button class="x" data-rm="${i}" title="移除">✕</button>`}</div>`
+        const items = me?.items || [], max = me?.maxItems ?? s.rules.maxItems, passives = me?.passives || [];
+        const seen = it => it.source?.objectLabel ? `${it.source.objectLabel} → ${it.elementZh || ''}` : (it.source?.colors?.length ? it.source.colors.join('、') : '');
+        body = `<p>拍攝最多 <b>${max}</b> 個道具（可以連拍，會自動排隊辨識）。AI 會依照物品的<b>主色</b>判斷元素（金黃・木綠・水藍・火紅・土棕・雷紫・光白・暗黑），換成對應道具。對戰中也能隨時按 📷 補拍。</p>
+          ${passives.length ? `<p class="ro-wait">${passives.map(it => `${esc(it.icon)} ${esc(it.name)}`).join('、')}：道具欄 +${passives.length}</p>` : ''}
+          <div class="ro-items">${[...Array(max)].map((_, i) => i >= items.length && s.pendingItems[i - items.length]
+            ? `<div class="item-card pending"><img src="${s.pendingItems[i - items.length].url}" alt=""><small>${esc(s.pendingItems[i - items.length].text)}</small></div>`
+            : items[i]
+            ? `<div class="item-card" style="--c:${esc(items[i].color || '#2fe0c4')}"><span class="ic">${esc(items[i].icon || '◆')}</span><b>${esc(items[i].name)}</b><small>${esc(items[i].desc || '')}</small>${seen(items[i]) ? `<small class="muted">辨識：${esc(seen(items[i]))}</small>` : ''}${me.ready ? '' : `<button class="x" data-rm="${i}" title="移除">✕</button>`}</div>`
             : `<label class="item-card empty ${me?.ready ? 'disabled' : ''}">＋<small>拍道具 ${i + 1}</small>${me?.ready ? '' : '<input type="file" accept="image/*" data-a="item">'}</label>`).join('')}</div>
+          ${fieldPanel(s)}
           <div class="ro-actions">${me?.ready ? '<button data-a="unready">取消準備</button>' : `<button class="mini" data-a="randomItem" ${items.length >= max ? 'disabled' : ''}>隨機道具（測試）</button><button class="primary" data-a="ready">準備好了</button>`}</div>`
-          + list(p => `${heroTag(p.heroId)} <span class="muted">${p.items.length} 道具</span> ${p.ready ? '<b class="ok">準備</b>' : '<span class="muted">未準備</span>'}`);
+          + list(p => `${heroTag(p.heroId)} <span class="muted">${p.items.length}/${p.maxItems ?? max} 道具</span> ${p.ready ? '<b class="ok">準備</b>' : '<span class="muted">未準備</span>'}`);
         break;
       }
       case 'countdown':
@@ -100,11 +126,11 @@ export class RoomUI {
         break;
       case 'result': {
         const res = s.result;
-        const reason = { lastStanding: '最後存活者勝出', timeUp: '時間到，依剩餘血量排名', allOut: '全員淘汰，存活最久者勝出' }[res?.reason] || '';
+        const reason = { lastStanding: '其他玩家都離開了', timeUp: '時間到 · 依擊倒數排名（同分比倒下次數、傷害）', allOut: '所有玩家都離開了' }[res?.reason] || '';
         body = !res ? '<p class="ro-wait">結算中…</p>' : `
           <p class="ro-winner">🏆 ${esc(res.ranking[0]?.name)} 獲勝 <small>${reason}</small></p>
-          <table class="ro-rank"><tr><th>#</th><th>玩家</th><th>角色</th><th>存活</th><th>擊倒</th><th>傷害</th></tr>
-          ${res.ranking.map(p => `<tr class="${p.id === s.me ? 'me' : ''}"><td>${p.rank}</td><td>${esc(p.name)}</td><td>${heroTag(p.heroId)}</td><td>${p.alive ? `存活 ${p.hp}HP` : fmt(p.survivedMs)}</td><td>${p.kills}</td><td>${p.damageDealt}</td></tr>`).join('')}</table>`;
+          <table class="ro-rank"><tr><th>#</th><th>玩家</th><th>角色</th><th>擊倒</th><th>倒下</th><th>傷害</th></tr>
+          ${res.ranking.map(p => `<tr class="${p.id === s.me ? 'me' : ''}"><td>${p.rank}</td><td>${esc(p.name)}${p.alive ? '' : ' <span class="muted">（離開）</span>'}</td><td>${heroTag(p.heroId)}</td><td>${p.kills}</td><td>${p.deaths ?? 0}</td><td>${p.damageDealt}</td></tr>`).join('')}</table>`;
         body += `<div class="ro-actions">${s.isHost ? '<button class="primary" data-a="again">再來一局</button>' : '<span class="muted">等待房主開新局…</span>'}<button data-a="leave">離開</button></div>`;
         break;
       }
@@ -128,14 +154,21 @@ export class RoomUI {
       if (e.target.dataset.a === 'scene') {
         if (box) box.innerHTML = '<small>分析中…</small>';
         const res = await s.submitScenePhoto(f);
+        if (res.ok) this.toast(res.placed?.length ? `照片放進場景：${res.placed.map(p => `${p.name}${p.type === 'building' ? '' : '×' + p.n}`).join('、')}` : `場景風格：${SCENE_LABEL[res.templateType || res.spec?.sceneType] || ''}`);
         if (!res.ok && box) box.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""><p class="ro-error">${esc(res.reason)}</p>`;
       } else if (e.target.dataset.a === 'item') {
+        e.target.value = '';
         const res = await s.submitItemPhoto(f);
-        if (!res.ok) this.toast('辨識不到顏色，請重拍');
+        if (!res.ok) this.toast(res.reason || '辨識不到顏色，請重拍');
+        return;
       }
       e.target.value = '';
     };
     el.querySelectorAll('input[type=file]').forEach(i => i.onchange = onFile);
+    const sendField = (ids, count) => s.send('fieldItems', { ids, count });
+    el.querySelectorAll('[data-fi]').forEach(c => c.onchange = () => sendField([...el.querySelectorAll('[data-fi]:checked')].map(x => x.dataset.fi), r.field.count || 6));
+    const fc = el.querySelector('[data-fcount]'); if (fc) fc.onchange = () => sendField(r.field.ids, +fc.value);
+    el.querySelectorAll('[data-fall]').forEach(b => b.onclick = () => sendField(b.dataset.fall === '1' ? s.itemTable.items.map(it => it.id) : [], r.field.count || 6));
   }
 }
 
@@ -149,19 +182,30 @@ class MatchHUD {
       <div class="hud-center" hidden></div>
       <div class="hud-toast" hidden></div>
       <div class="hud-spec" hidden></div>
-      <div class="hud-items"></div>
+      <div class="hud-bar"><div class="hud-items"></div><label class="hud-cam" title="拍照新增道具">📷<span>拍道具</span><input type="file" accept="image/*" capture="environment"></label></div>
+      <div class="hud-pending" hidden></div>
       <div class="hud-flash"></div>`;
     stage.appendChild(this.el);
     this.$ = s => this.el.querySelector(s);
-    this.keys = ['Q', 'R', 'F'];
+    this.keys = ['Q', 'R', 'F', 'G', 'V']; // 基本 3 格，光明寶盒最多再加 2 格
+    this.onPhoto = null;
+    const cam = this.$('.hud-cam input');
+    cam.onchange = () => { const f = cam.files?.[0]; cam.value = ''; if (f) this.onPhoto?.(f); };
   }
-  show({ items = [], hp = 100 } = {}) { this.el.hidden = false; this.$('.hud-feed').innerHTML = ''; this.$('.hud-spec').hidden = true; this.setItems(items); this.setHp(hp); }
+  /** 對戰中拍的照片還在辨識：顯示縮圖和狀態 */
+  setPending(list) {
+    const el = this.$('.hud-pending'); el.hidden = !list.length;
+    el.innerHTML = list.map(j => `<div><img src="${j.url}" alt=""><small>${esc(j.text)}</small></div>`).join('');
+  }
+  show({ items = [], hp = 100 } = {}) { this.el.hidden = false; this.setPending([]); this.$('.hud-feed').innerHTML = ''; this.$('.hud-spec').hidden = true; this.setItems(items); this.setHp(hp); }
   hide() { this.el.hidden = true; }
   setTimer(ms) { const t = this.$('.hud-timer'); t.textContent = fmt(ms); t.classList.toggle('low', ms < 30000); }
   setAlive(n, total) { this.$('.hud-alive').textContent = `存活 ${n} / ${total}`; }
+  setScore(kills, deaths) { this.$('.hud-alive').textContent = `擊倒 ${kills} · 倒下 ${deaths}`; }
   setHp(hp) { const h = document.getElementById('hp'); if (h) h.textContent = `HP ${Math.round(hp)}`; }
   setItems(items) {
-    this.$('.hud-items').innerHTML = this.keys.map((k, i) => { const it = items[i]; return `<div class="slot ${it ? '' : 'empty'}" title="${esc(it?.desc || '')}"><kbd>${k}</kbd>${it ? `<span>${esc(it.icon || '◆')}</span><small>${esc(it.name)}${it.usesLeft > 1 ? ` ×${it.usesLeft}` : ''}</small>` : '<small>—</small>'}</div>`; }).join('');
+    const n = Math.max(3, Math.min(this.keys.length, items.length));
+    this.$('.hud-items').innerHTML = this.keys.slice(0, n).map((k, i) => { const it = items[i]; return `<div class="slot ${it ? '' : 'empty'}" title="${esc(it?.desc || '')}"><kbd>${k}</kbd>${it ? `<span>${esc(it.icon || '◆')}</span><small>${esc(it.name)}${it.usesLeft > 1 ? ` ×${it.usesLeft}` : ''}</small>` : '<small>—</small>'}</div>`; }).join('');
   }
   feed(text) {
     const f = this.$('.hud-feed'), d = document.createElement('div'); d.textContent = text; f.prepend(d);

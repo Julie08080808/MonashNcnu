@@ -20,11 +20,19 @@ export class GameSession {
   constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null }) {
     this.engine = engine; this.ui = ui; this.rules = rules; this.itemTable = items; this.onStatus = onStatus;
     this.preferredHero = preferredHero; this.onMatchEndCb = onMatchEnd; this.onLeave = onLeave;
-    this.active = false; this.room = null; this.phase = null; this.me = null; this.names = new Map();
+    this.active = false; this.room = null; this.phase = null; this.me = null; this.names = new Map(); this.pendingItems = [];
+    ui.hud.onPhoto = file => this.matchPhoto(file);
     this.picker = new CharacterSelect({
       current: this._heroDefault(),
       onConfirm: id => { this.net?.send('pickHero', { heroId: id }); this.picked = true; this._render(); },
     });
+  }
+  /** 對戰中按 📷 拍照：背景辨識，遊戲不中斷 */
+  async matchPhoto(file) {
+    if (this.phase !== 'match') return;
+    if (!this.alive) return this.ui.hud.toast('倒下時不能拍道具');
+    const r = await this.submitItemPhoto(file);
+    if (!r.ok) this.ui.hud.toast(r.reason || '辨識失敗，請重拍');
   }
   _heroDefault() { return CHARACTERS[this.preferredHero] ? this.preferredHero : (localStorage.getItem('ga-hero') || 'aero'); }
 
@@ -48,7 +56,8 @@ export class GameSession {
     const on = (t, fn) => net.on(t, fn.bind(this));
     on('room', this._onRoom); on('scene', this._onScene); on('matchStart', this._onMatchStart);
     on('state', this._onState); on('fx', this._onFx); on('hit', this._onHit); on('status', this._onStatus);
-    on('eliminated', this._onEliminated); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
+    on('eliminated', this._onEliminated); on('respawn', this._onRespawn); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
+    on('pickup', this._onPickup); on('pickupSpawn', this._onPickupSpawn);
     on('matchEnd', this._onMatchEnd); on('reject', d => this.ui.toast(d.reason));
     try { const w = await net.join(name); this.me = w.id; }
     catch (err) { net.close(); this.net = null; this.server?.close(); this.server = null; throw err; }
@@ -60,7 +69,7 @@ export class GameSession {
   leave() { if (this.onLeave) return this.onLeave(); this.dispose(); location.reload(); }
   dispose() {
     this.disposed = true; this.active = false;
-    clearInterval(this._sendTimer);
+    clearInterval(this._sendTimer); clearInterval(this._respawnTimer);
     this.net?.close(); this.server?.close(); this.net = this.server = null;
     this.picker.dispose();
   }
@@ -69,18 +78,33 @@ export class GameSession {
   send(t, d) { this.net?.send(t, d); }
   async submitScenePhoto(file) {
     const r = await analyzeScenePhoto(file);
-    if (r.ok) this.send('scenePhoto', { spec: r.spec, colors: r.colors });
+    if (r.ok) { this.sceneResult = r; this.send('scenePhoto', { spec: r.spec, colors: r.colors }); }
     return r;
   }
   useTemplateScene(name) { this.send('scenePhoto', { spec: structuredClone(DEFAULT_TEMPLATES[name] || DEFAULT_TEMPLATES.night_market), colors: [] }); }
+  /** 拍道具：可以連拍，照片排隊辨識（冷卻中會自動倒數）。選角後的道具階段和對戰中都能用。 */
   async submitItemPhoto(file) {
-    const r = await analyzeItemPhoto(file);
-    if (r.ok) this.send('itemPhoto', { colors: r.colors, features: r.features });
-    return r;
+    const me = this.mePlayer, cap = me?.maxItems ?? this.rules.maxItems;
+    const have = (this.phase === 'match' ? this.myItems?.length : me?.items.length) || 0;
+    if (have + this.pendingItems.length >= cap) return { ok: false, reason: `道具欄已滿（${cap} 格），先用掉或移除一個` };
+    const job = { url: URL.createObjectURL(file), text: '辨識中…' };
+    this.pendingItems.push(job); this._pendingChanged();
+    try {
+      const r = await analyzeItemPhoto(file, { onWait: sec => { job.text = sec ? `排隊中，${sec} 秒後辨識` : '辨識中…'; this._pendingChanged(); } });
+      if (r.ok && this.active) {
+        this.send('itemPhoto', { element: r.element, objectLabel: r.objectLabel, weaponName: r.weaponName, colors: r.colors });
+        const it = this.itemTable.items.find(x => x.element === r.element);
+        this.ui.toast(`${r.objectLabel || '物品'} → ${it ? `${it.icon} ${it.name}` : '道具'}`);
+      }
+      return r;
+    } finally {
+      this.pendingItems.splice(this.pendingItems.indexOf(job), 1); URL.revokeObjectURL(job.url); this._pendingChanged();
+    }
   }
+  _pendingChanged() { if (this.phase === 'match') this.ui.hud.setPending(this.pendingItems); else this._render(); }
   randomItem() {
     const it = this.itemTable.items[Math.floor(Math.random() * this.itemTable.items.length)];
-    this.send('itemPhoto', { colors: it.match.colors.slice(0, 1), features: it.match.features.slice(0, 1) });
+    this.send('itemPhoto', { element: it.element, objectLabel: '測試道具', colors: [it.color] });
   }
   useItem(i) { if (this.phase === 'match' && this.alive) this.send('useItem', { index: i }); }
   get isHost() { return this.room?.hostId === this.me; }
@@ -126,6 +150,7 @@ export class GameSession {
     this._clearPlayers();
     E.statuses = []; E.spectate(null); E.lastAttack = E.lastSkill = -Infinity;
     this.alive = true; this.total = m.players.length; this.aliveIds = new Set(m.players.map(p => p.id));
+    this.respawnCfg = m.respawn; this.score = new Map(m.players.map(p => [p.id, { kills: 0, deaths: 0 }]));
     for (const p of m.players) {
       const pos = this.slots?.[p.slot] || this.world.spawnPoints[0];
       if (p.id === this.me) { E.heroId = p.heroId; E.addPlayer({ id: p.id, position: pos, local: true, name: p.name }); }
@@ -136,18 +161,27 @@ export class GameSession {
       const cp = E.addPlayer({ id: c.id, position: spots[c.spot % spots.length], local: false, hero: null, element: ELEMENTS[c.spot % 5], kind: 'capsule' });
       cp.maxHp = c.maxHp; E.setHP(cp, c.hp);
     }
+    E.clearPickups();
+    for (const k of m.pickups || []) E.addPickup(k);
     const me = m.players.find(p => p.id === this.me);
     this.myItems = me?.items || [];
     this.endAt = performance.now() + m.durationMs;
     E.inputs.setEnabled(true);
     this.ui.hideOverlay();
     this.ui.hud.show({ items: this.myItems, hp: 100, heroId: me?.heroId });
-    this.ui.hud.setAlive(this.aliveIds.size, this.total);
+    this._showScore();
     this.ui.hud.center('開始！', 1200);
     if (m.invulnerableMs) this.ui.hud.toast(`出生保護 ${Math.round(m.invulnerableMs / 1000)} 秒`);
     this.onStatus({ type: 'hero', config: getCharacterConfig(me?.heroId || 'aero') });
     clearInterval(this._sendTimer);
-    this._sendTimer = setInterval(() => { if (this.phase === 'match' && this.alive) { const s = E.localState(); if (s) this.send('input', s); } }, 1000 / (this.rules.netTickHz || 15));
+    let lastInput = '', lastSent = 0;
+    this._sendTimer = setInterval(() => {
+      if (this.phase !== 'match' || !this.alive) return;
+      const s = E.localState(); if (!s) return;
+      const key = JSON.stringify(s), t = performance.now();
+      if (key === lastInput && t - lastSent < 1000) return; // 站著不動就不用一直送（省流量，也避免超過 Supabase 的訊息上限）
+      lastInput = key; lastSent = t; this.send('input', s);
+    }, 1000 / (this.rules.netTickHz || 15));
   }
 
   _onState(s) {
@@ -167,6 +201,7 @@ export class GameSession {
     else E.attack({ actor: d.id, visualOnly: true, dir: d.dir, element: d.kind === 'element' ? d.element : undefined });
   }
   _onHit(d) {
+    if (d.kind === 'lightning') this.ui.hud.feed(`⚡ ${this.names.get(d.from) || '?'} 雷擊 ${this.names.get(d.to) || '?'} −${d.damage}`);
     const pl = this.engine.players.get(d.to); if (pl) this.engine.setHP(pl, d.hp);
     if (d.to === this.me) { this.ui.hud.setHp(d.hp); if (d.damage > 0) this.ui.hud.flash(); else if (d.damage < 0) this.ui.hud.toast(`回復 ${-d.damage} HP`); }
     if (d.from === this.me && d.to !== this.me && d.damage > 0) this.ui.hud.hitMarker(d.damage);
@@ -175,32 +210,74 @@ export class GameSession {
     this.engine.applyStatus(d);
     this.ui.hud.toast(d.kind === 'slow' ? `被減速 ${(d.ms / 1000).toFixed(1)} 秒` : `加速 ${(d.ms / 1000).toFixed(0)} 秒`);
   }
+  _showScore() {
+    if (!this.respawnCfg) return this.ui.hud.setAlive(this.aliveIds.size, this.total);
+    const me = this.score?.get(this.me) || { kills: 0, deaths: 0 };
+    this.ui.hud.setScore(me.kills, me.deaths);
+  }
   _onEliminated(d) {
-    this.aliveIds.delete(d.id);
-    this.ui.hud.setAlive(this.aliveIds.size, this.total);
     const who = this.names.get(d.id) || d.id, by = d.by ? (this.names.get(d.by) || d.by) : null;
-    this.ui.hud.feed(d.reason === 'disconnected' ? `${who} 斷線，判定淘汰` : d.reason === 'left' ? `${who} 離開了` : by ? `${by} 擊倒了 ${who}` : `${who} 被淘汰`);
+    if (d.respawnInMs) { // 倒下，之後會復活
+      const sc = id => { if (!this.score.has(id)) this.score.set(id, { kills: 0, deaths: 0 }); return this.score.get(id); };
+      sc(d.id).deaths = d.deaths ?? sc(d.id).deaths + 1;
+      if (d.by && d.by !== d.id) sc(d.by).kills = d.kills ?? sc(d.by).kills + 1;
+      this._showScore();
+      this.ui.hud.feed(by ? `${by} 擊倒了 ${who}` : `${who} 倒下了`);
+      if (d.id === this.me) {
+        this.alive = false; this.engine.inputs.setEnabled(false);
+        const until = performance.now() + d.respawnInMs;
+        clearInterval(this._respawnTimer);
+        const tick = () => { const s = Math.max(0, Math.ceil((until - performance.now()) / 1000)); this.ui.hud.center(`被擊倒了！
+${s} 秒後復活`, 1200); if (s <= 0) clearInterval(this._respawnTimer); };
+        tick(); this._respawnTimer = setInterval(tick, 500);
+        if (d.by && this.engine.players.has(d.by)) { this.engine.spectate(d.by); this.ui.hud.setSpectate(by); }
+      }
+      return;
+    }
+    // 離開 / 斷線：永久退出這場
+    this.aliveIds.delete(d.id);
+    this._showScore();
+    this.ui.hud.feed(d.reason === 'disconnected' ? `${who} 斷線了` : d.reason === 'left' ? `${who} 離開了` : by ? `${by} 擊倒了 ${who}` : `${who} 被淘汰`);
     if (d.id === this.me) {
       this.alive = false; this.engine.inputs.setEnabled(false);
-      this.ui.hud.center(`你被淘汰了 · 存活 ${fmt(d.at)}\n觀戰中…`, 3500);
+      this.ui.hud.center(`你被淘汰了 · 存活 ${fmt(d.at)}
+觀戰中…`, 3500);
     }
     if (!this.alive && (d.id === this.me || d.id === this.engine.spectateId)) {
-      const next = [...this.aliveIds][0]; this.engine.spectate(next || null);
+      const next = [...this.aliveIds].find(id => id !== this.me); this.engine.spectate(next || null);
       if (next) this.ui.hud.setSpectate(this.names.get(next));
     }
   }
+  _onRespawn(d) {
+    const E = this.engine, pos = this.slots?.[d.slot];
+    if (pos) E.teleport(d.id, pos);
+    const pl = E.players.get(d.id); if (pl) E.setHP(pl, d.hp);
+    if (d.id !== this.me) return;
+    clearInterval(this._respawnTimer);
+    this.alive = true; E.inputs.setEnabled(true); E.spectate(null); E.statuses = [];
+    this.ui.hud.setSpectate(null); this.ui.hud.setHp(d.hp);
+    this.ui.hud.center('復活！', 1000);
+    if (d.invulnerableMs) this.ui.hud.toast(`復活保護 ${Math.round(d.invulnerableMs / 1000)} 秒`);
+  }
   _onSealed(d) {
     const by = this.names.get(d.from), t = this.names.get(d.target);
-    this.ui.hud.feed(d.item ? `${by} 封印了 ${t} 的「${d.item}」` : `${by} 的封印落空（${t} 沒有未使用道具）`);
+    this.ui.hud.feed(d.item ? `${by} 刪除了 ${t} 的「${d.item}」` : `${by} 的封印落空（${t} 沒有未使用道具）`);
     if (d.target === this.me && d.items) { this.myItems = d.items; this.ui.hud.setItems(this.myItems); }
   }
+  _onPickup(d) {
+    this.engine.removePickup(d.id);
+    if (d.by === this.me) { this.myItems = d.items; this.ui.hud.setItems(this.myItems); this.ui.hud.toast(`撿到 ${d.icon || ''} ${d.item}`); }
+    else this.ui.hud.feed(`${this.names.get(d.by) || '?'} 撿到 ${d.item}`);
+  }
+  _onPickupSpawn(k) { if (this.phase === 'match') this.engine.addPickup(k); }
   _onItemUsed(d) {
-    if (d.id === this.me) { this.myItems = d.items; this.ui.hud.setItems(this.myItems); if (d.note) this.ui.hud.toast(d.note); else if (d.item) this.ui.hud.toast(`使用 ${d.item}`); }
-    else if (d.item) this.ui.hud.feed(`${this.names.get(d.id)} 使用了 ${d.item}`);
+    if (d.id !== this.me && d.gained) return this.ui.hud.feed(`${this.names.get(d.id)} 拍照獲得 ${d.gained}`);
+    if (d.id === this.me) { this.myItems = d.items; this.ui.hud.setItems(this.myItems); if (d.note) this.ui.hud.toast(d.item ? `使用 ${d.item} · ${d.note}` : d.note); else if (d.item) this.ui.hud.toast(`使用 ${d.item}`); }
+    else if (d.item) this.ui.hud.feed(`${this.names.get(d.id)} 使用了 ${d.item}${d.note ? `（${d.note}）` : ''}`);
   }
   _onMatchEnd(d) {
-    clearInterval(this._sendTimer); this.alive = false;
-    this.engine.inputs.setEnabled(false);
+    clearInterval(this._sendTimer); clearInterval(this._respawnTimer); this.alive = false;
+    this.engine.inputs.setEnabled(false); this.engine.clearPickups();
     this.result = d;
     this.ui.hud.hide();
     this._render();

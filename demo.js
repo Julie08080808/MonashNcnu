@@ -177,7 +177,7 @@ window.addEventListener('keydown', e => {
   const k = e.key;
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || picker.isOpen || session?.picker.isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
   if (session?.active && session.phase !== 'match') return;
-  const slot = { q: 0, r: 1, f: 2 }[k.toLowerCase()];
+  const slot = { q: 0, r: 1, f: 2, g: 3, v: 4 }[k.toLowerCase()];
   if (slot != null && session?.active && !e.repeat) { session.useItem(slot); return; }
   if (['1', '2', '3'].includes(k)) {
     e.preventDefault();

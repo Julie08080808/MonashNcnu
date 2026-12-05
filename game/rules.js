@@ -4,13 +4,16 @@ import { getCharacterConfig, CHARACTERS } from '../characters/config/characterCo
 
 export const DEFAULT_RULES = {
   players: { min: 2, max: 6 }, matchSeconds: 300, countdownSeconds: 3, hp: 100, spawnInvulnerableSeconds: 3,
-  spawnLayout: 'corners+edges', timeoutTiebreak: ['hpPercent', 'damageDealt', 'kills'],
+  spawnLayout: 'corners+edges', ranking: ['kills', 'fewerDeaths', 'damageDealt'],
+  respawn: { enabled: true, delaySeconds: 5, invulnerableSeconds: 3 },
+  matchPhoto: { enabled: true, cooldownSeconds: 6 },
+  fieldItems: { enabled: true, count: 6, maxCount: 16, respawnSeconds: 20, pickupRadius: 1.4 },
   phaseTimeouts: { scenePhoto: 90, heroSelect: 40, itemPhoto: 90 }, allowDuplicateHeroes: true,
   maxItems: 3, fallbackItemWhenUnrecognized: true,
   capsules: { perPlayer: 2, min: 4, max: 12, hp: 60, respawnSeconds: 45, drop: 'healOrItem' },
   friendlyFire: true, hitInvulnerableSeconds: 0, disconnectGraceSeconds: 30, netTickHz: 15,
 };
-export const DEFAULT_ITEMS = { items: [{ id: 'leaf_charm', name: '綠葉護符', icon: '🍃', match: { colors: ['green'], features: [] }, effect: { kind: 'heal', value: 30 }, uses: 1, desc: '立即回復 30 HP' }], fallback: 'leaf_charm' };
+export const DEFAULT_ITEMS = { items: [{ id: 'spark_shard', element: null, name: '能量碎片', icon: '✨', effect: { kind: 'healPct', value: 0.05 }, uses: 1, desc: '恢復 5% 生命值' }], fallback: 'spark_shard', maxExtraSlots: 2 };
 
 async function loadJSON(url, fallback) {
   try { const r = await fetch(url, { cache: 'no-cache' }); if (!r.ok) throw Error(r.status); return await r.json(); }
@@ -18,18 +21,34 @@ async function loadJSON(url, fallback) {
 }
 export async function loadRules() {
   const [rules, items] = await Promise.all([loadJSON('data/rules.json', DEFAULT_RULES), loadJSON('data/items.json', DEFAULT_ITEMS)]);
-  return { rules: { ...DEFAULT_RULES, ...rules, capsules: { ...DEFAULT_RULES.capsules, ...rules.capsules } }, items };
+  return { rules: { ...DEFAULT_RULES, ...rules, capsules: { ...DEFAULT_RULES.capsules, ...rules.capsules }, respawn: { ...DEFAULT_RULES.respawn, ...rules.respawn }, matchPhoto: { ...DEFAULT_RULES.matchPhoto, ...rules.matchPhoto }, fieldItems: { ...DEFAULT_RULES.fieldItems, ...rules.fieldItems } }, items };
 }
 
 /* ---------------------------------------------------------------- damage */
-/** Final damage a target takes. raw already includes the attacker's stats and 五行 counter. */
-export function resolveDamage(raw, target, now) {
+/**
+ * Final damage a target takes. raw already includes the attacker's stats and 五行 counter.
+ * - 角色防禦（damageTakenMultiplier < 1）會被攻擊者的 armorPierce（黃金利刃）削弱
+ * - shield（技能減傷）相乘；barrier（水幕護盾）是吸收量，先扣護盾再扣血（會直接扣掉 status.amount）
+ */
+export function resolveDamage(raw, target, now, attacker = null) {
   if (!target || target.hp <= 0) return 0;
   if (target.invulnUntil && now < target.invulnUntil) return 0;
   let k = 1;
-  if (target.heroId) k *= getCharacterConfig(target.heroId).combat.damageTakenMultiplier;
+  if (target.heroId) {
+    let def = getCharacterConfig(target.heroId).combat.damageTakenMultiplier;
+    const pierce = (attacker?.statuses || []).filter(s => s.kind === 'armorPierce' && now < s.until).reduce((m, s) => Math.max(m, s.value), 0);
+    if (def < 1 && pierce > 0) def = 1 - (1 - def) * (1 - pierce);
+    k *= def;
+  }
   for (const s of target.statuses || []) if (s.kind === 'shield' && now < s.until) k *= s.value;
-  return Math.max(1, Math.round(raw * k));
+  let dmg = Math.max(1, Math.round(raw * k));
+  for (const s of target.statuses || []) {
+    if (s.kind !== 'barrier' || now >= s.until || !(s.amount > 0)) continue;
+    const absorbed = Math.min(s.amount, dmg);
+    s.amount -= absorbed; dmg -= absorbed;
+    if (!dmg) break;
+  }
+  return dmg;
 }
 /** Outgoing multiplier from the attacker's buffs (e.g. damageBoost items). */
 export function outgoingMultiplier(attacker, now) {
@@ -44,17 +63,16 @@ export function maxRawDamage(heroId) {
 }
 
 /* ---------------------------------------------------------------- items */
-/** Pick the best item for recognised { colors, features }. Score: feature 2 pts each, color 1 pt each. */
-export function matchItem(features, table, { fallback = true } = {}) {
-  const colors = new Set(features?.colors || []), tags = new Set(features?.features || []);
-  let best = null, bestScore = 0;
-  for (const it of table.items) {
-    const f = it.match?.features?.filter(t => tags.has(t)).length || 0, c = it.match?.colors?.filter(t => colors.has(t)).length || 0;
-    const score = f * 2 + c + (f && c ? 1 : 0);
-    if (score > bestScore) { best = it; bestScore = score; }
-  }
-  if (!best && fallback) best = table.items.find(i => i.id === table.fallback) || table.items[0];
-  return best ? { ...best, score: bestScore } : null;
+/**
+ * 道具配對：B 的 AI 回傳物品的元素（8 元素，依主色決定）→ items.json 裡同元素的道具。
+ * 認不出元素時給 fallback（通用道具）。舊格式 { colors, features } 仍可用（只看顏色名稱對應的元素）。
+ */
+const COLOR_NAME_ELEMENT = { yellow: 'metal', green: 'wood', blue: 'water', cyan: 'water', red: 'fire', orange: 'fire', brown: 'earth', purple: 'thunder', white: 'light', black: 'dark' };
+export function matchItem(photo, table, { fallback = true } = {}) {
+  const element = photo?.element || (photo?.colors || []).map(c => COLOR_NAME_ELEMENT[c]).find(Boolean) || null;
+  let item = element ? table.items.find(it => it.element === element) : null;
+  if (!item && fallback) item = table.items.find(it => it.id === table.fallback) || table.items[0];
+  return item ? { ...item } : null;
 }
 
 /* ---------------------------------------------------------------- spawns */
@@ -91,19 +109,22 @@ export function spawnSlots(world, valid, count = 6) {
 
 /* ---------------------------------------------------------------- ranking */
 /**
- * Ranking at match end. Alive players first (sorted by the configured tiebreak), then the eliminated
- * in reverse order of elimination (survived longest = higher). Returns [{ id, rank, ... }].
+ * 5 分鐘結束時的排名（可以復活，所以比的是戰績）：
+ *   擊倒數多 → 倒下次數少 → 造成傷害多（順序由 rules.ranking 決定）。中途離開的玩家排最後。
+ * Returns [{ id, rank, name, heroId, kills, deaths, damageDealt, alive, hp, survivedMs }].
  */
 export function rankPlayers(players, rules) {
-  const alive = players.filter(p => !p.eliminatedAt), dead = players.filter(p => p.eliminatedAt);
-  const key = { hpPercent: p => p.hp / (p.maxHp || 100), damageDealt: p => p.damageDealt || 0, kills: p => p.kills || 0 };
-  alive.sort((a, b) => { for (const k of rules.timeoutTiebreak || []) { const d = (key[k]?.(b) ?? 0) - (key[k]?.(a) ?? 0); if (Math.abs(d) > 1e-9) return d; } return 0; });
-  dead.sort((a, b) => b.eliminatedAt - a.eliminatedAt);
-  let rank = 0, prev = null;
-  return [...alive, ...dead].map((p, i) => {
-    // ties (alive with identical tiebreak values) share a rank
-    const same = prev && !p.eliminatedAt && !prev.eliminatedAt && (rules.timeoutTiebreak || []).every(k => (key[k]?.(p) ?? 0) === (key[k]?.(prev) ?? 0));
-    if (!same) rank = i + 1; prev = p;
-    return { id: p.id, name: p.name, heroId: p.heroId, rank, alive: !p.eliminatedAt, hp: p.hp, kills: p.kills || 0, damageDealt: p.damageDealt || 0, survivedMs: p.survivedMs ?? null };
+  const key = { kills: p => p.kills || 0, fewerDeaths: p => -(p.deaths || 0), damageDealt: p => p.damageDealt || 0, hpPercent: p => p.hp / (p.maxHp || 100) };
+  const order = rules.ranking || ['kills', 'fewerDeaths', 'damageDealt'];
+  const cmp = (a, b) => {
+    if (!!a.eliminatedAt !== !!b.eliminatedAt) return a.eliminatedAt ? 1 : -1; // 離開的人排後面
+    for (const k of order) { const d = (key[k]?.(b) ?? 0) - (key[k]?.(a) ?? 0); if (Math.abs(d) > 1e-9) return d; }
+    return 0;
+  };
+  const sorted = [...players].sort(cmp);
+  let rank = 0;
+  return sorted.map((p, i) => {
+    if (i === 0 || cmp(sorted[i - 1], p) !== 0) rank = i + 1; // 戰績完全相同 → 同名次
+    return { id: p.id, name: p.name, heroId: p.heroId, rank, alive: !p.eliminatedAt, hp: p.hp, kills: p.kills || 0, deaths: p.deaths || 0, damageDealt: p.damageDealt || 0, survivedMs: p.survivedMs ?? null };
   });
 }

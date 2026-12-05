@@ -320,11 +320,11 @@ function renderResult() {
     caption.textContent = `🏆 ${winner.name}（${heroLabel(winner.heroId)}）`;
     table.append(caption);
     const head = table.insertRow();
-    for (const t of ["#", "玩家", "角色", "狀態", "擊倒", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
+    for (const t of ["#", "玩家", "角色", "擊倒", "倒下", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
     for (const r of summary) {
         const row = table.insertRow();
-        const secs = Math.round((r.downAt || 0) / 1000);
-        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.alive ? `存活 ${Math.ceil(r.hp)} HP` : `淘汰 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, r.kills, Math.round(r.damage)]) row.insertCell().textContent = v;
+        const name = r.name + (r.isMe || r.id === currentUserId ? "（你）" : "") + (r.alive === false ? "（離開）" : "");
+        for (const v of [r.rank, name, heroLabel(r.heroId), r.kills, r.deaths ?? 0, Math.round(r.damage)]) row.insertCell().textContent = v;
     }
     card.append(table);
 }

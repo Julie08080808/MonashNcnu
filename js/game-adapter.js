@@ -4,7 +4,7 @@
 // 對戰結束時呼叫 onMatchOver(summary)，由 game-app.js 的房主呼叫 finish_game，大家一起進入結算畫面。
 const DEFAULT_MAP = Object.freeze({ template: "night_market", seed: 20261205 });
 const MAP_URL = new URL("../data/templates/night_market.json", import.meta.url);
-const HELP = "WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能 · 1–3 元素 · Q/R/F 道具";
+const HELP = "WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能 · 1–3 元素 · Q/R/F（G/V）道具";
 const ELEMENTS = ["fire", "water", "wood"];
 const AUTO_START_WAIT_MS = 12000; // 房主最多等其他人連進來這麼久就自動開始（至少要 2 人）
 
@@ -37,7 +37,7 @@ function bindControls(arena, engine, signal, { canAct, useItem }) {
 
         if (!canAct()) return;
         const key = event.key.toLowerCase();
-        const slot = { q: 0, r: 1, f: 2 }[key];
+        const slot = { q: 0, r: 1, f: 2, g: 3, v: 4 }[key];
         if (slot !== undefined) return useItem(slot);
         if (key === "j") engine.attack();
         if (key === "e") engine.skill();
@@ -101,7 +101,7 @@ export function initializeGame(options) {
 function toSummary(ranking = [], myId = null) {
     return ranking.map(p => ({
         rank: p.rank, id: p.id, isMe: p.id === myId, name: p.name, heroId: p.heroId, alive: p.alive, hp: p.hp,
-        kills: p.kills, damage: p.damageDealt, downAt: p.survivedMs
+        kills: p.kills, deaths: p.deaths ?? 0, damage: p.damageDealt, downAt: p.survivedMs
     }));
 }
 

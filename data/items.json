@@ -1,14 +1,26 @@
 {
-  "_note": "道具對照表（A 設計，暫定內容）。B 回傳 colors + features，依 match 規則挑分數最高者。features 的詞要和 B 的標籤清單一致。",
-  "colorNames": ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white", "black", "brown", "gray"],
+  "_note": "道具表 V0.2（A 設計）：拍道具照片 → B 的 AI 依物品主色判斷 8 元素之一 → 對應這裡的道具。數值直接改這份，LocalServer 和 C 的後端都讀它。",
+  "_effects": {
+    "armorPierce": "攻擊時無視目標 value 比例的防禦（角色本身的減傷），持續 durationMs",
+    "healPct": "立即回復最大生命值 × value",
+    "barrier": "獲得最大生命值 × value 的護盾（先扣護盾再扣血），持續 durationMs",
+    "damageBoost": "攻擊傷害 × value，持續 durationMs",
+    "slowEnemies": "radius 公尺內的敵人移動速度 × value（0.6 = 降低 40%），持續 durationMs",
+    "lightning": "對 radius 公尺內最近的敵人造成 自己基礎攻擊力 × value 的雷電傷害",
+    "extraSlot": "拿到就生效（不佔欄位、不用按）：本場道具欄 + value",
+    "voidHand": "隨機刪除一位敵人的一個未使用道具"
+  },
   "items": [
-    { "id": "lava_cup",    "name": "熔岩杯",   "icon": "🔥", "match": { "colors": ["red", "orange"],    "features": ["cup", "bottle", "round"] }, "effect": { "kind": "damageBoost", "value": 1.3, "durationMs": 8000 }, "uses": 1, "desc": "8 秒內攻擊力 ×1.3" },
-    { "id": "leaf_charm",  "name": "綠葉護符", "icon": "🍃", "match": { "colors": ["green"],            "features": ["leaf", "plant", "soft"] }, "effect": { "kind": "heal", "value": 30 }, "uses": 1, "desc": "立即回復 30 HP" },
-    { "id": "frost_gem",   "name": "霜晶石",   "icon": "❄️", "match": { "colors": ["blue", "cyan", "white"], "features": ["gem", "glass", "shiny"] }, "effect": { "kind": "shield", "value": 0.5, "durationMs": 5000 }, "uses": 1, "desc": "5 秒內受到傷害減半" },
-    { "id": "spark_band",  "name": "雷光腕帶", "icon": "⚡", "match": { "colors": ["yellow", "purple"], "features": ["band", "cable", "electronic"] }, "effect": { "kind": "speedBoost", "value": 1.35, "durationMs": 8000 }, "uses": 1, "desc": "8 秒內移動速度 ×1.35" },
-    { "id": "ink_stone",   "name": "墨影石",   "icon": "🌑", "match": { "colors": ["black", "gray"],    "features": ["stone", "book", "square"] }, "effect": { "kind": "shield", "value": 0.7, "durationMs": 8000 }, "uses": 1, "desc": "8 秒內受到傷害 ×0.7" },
-    { "id": "candy_heart", "name": "甜心糖",   "icon": "💗", "match": { "colors": ["pink", "white"],    "features": ["food", "round", "soft"] }, "effect": { "kind": "heal", "value": 20 }, "uses": 2, "desc": "回復 20 HP，可用 2 次" },
-    { "id": "wood_token",  "name": "木紋令牌", "icon": "🪵", "match": { "colors": ["brown", "orange"],  "features": ["wood", "box", "paper"] }, "effect": { "kind": "damageBoost", "value": 1.2, "durationMs": 12000 }, "uses": 1, "desc": "12 秒內攻擊力 ×1.2" }
+    { "id": "golden_blade",  "element": "metal",   "elementZh": "金", "color": "#e6c832", "role": "穿透", "name": "黃金利刃", "icon": "🗡️", "effect": { "kind": "armorPierce", "value": 0.4, "durationMs": 8000 },  "uses": 1, "desc": "8 秒內攻擊無視敵人 40% 防禦" },
+    { "id": "life_seed",     "element": "wood",    "elementZh": "木", "color": "#3e9a3a", "role": "生命", "name": "生命之種", "icon": "🌱", "effect": { "kind": "healPct", "value": 0.3 },                         "uses": 1, "desc": "立即恢復最大生命值的 30%" },
+    { "id": "water_barrier", "element": "water",   "elementZh": "水", "color": "#2a72e5", "role": "防禦", "name": "水幕護盾", "icon": "💧", "effect": { "kind": "barrier", "value": 0.35, "durationMs": 10000 },     "uses": 1, "desc": "10 秒內獲得最大生命值 35% 的護盾" },
+    { "id": "flame_heart",   "element": "fire",    "elementZh": "火", "color": "#e83c24", "role": "攻擊", "name": "烈焰之心", "icon": "🔥", "effect": { "kind": "damageBoost", "value": 1.5, "durationMs": 8000 },  "uses": 1, "desc": "8 秒內攻擊傷害增加 50%" },
+    { "id": "earth_stone",   "element": "earth",   "elementZh": "土", "color": "#946234", "role": "控制", "name": "大地之石", "icon": "🪨", "effect": { "kind": "slowEnemies", "value": 0.6, "durationMs": 5000, "radius": 12 }, "uses": 1, "desc": "附近 12 公尺內的敵人移動速度降低 40%，5 秒" },
+    { "id": "thunder_crystal", "element": "thunder", "elementZh": "雷", "color": "#9b3fe8", "role": "雷電", "name": "雷鳴結晶", "icon": "⚡", "effect": { "kind": "lightning", "value": 1.8, "radius": 12 },      "uses": 1, "desc": "雷擊 12 公尺內最近的敵人，造成基礎攻擊力 180% 的傷害" },
+    { "id": "light_box",     "element": "light",   "elementZh": "光", "color": "#ffffff", "role": "擴充", "name": "光明寶盒", "icon": "🎁", "effect": { "kind": "extraSlot", "value": 1 },                       "uses": 1, "passive": true, "desc": "本場對戰道具欄 +1（拿到就生效）" },
+    { "id": "void_hand",     "element": "dark",    "elementZh": "暗", "color": "#1a1a1a", "role": "干擾", "name": "虛空之手", "icon": "🖐️", "effect": { "kind": "voidHand" },                                  "uses": 1, "desc": "隨機刪除一位敵人的一個未使用道具" },
+    { "id": "spark_shard",   "element": null,      "elementZh": "通用", "color": "#9fb8c8", "role": "通用", "name": "能量碎片", "icon": "✨", "effect": { "kind": "healPct", "value": 0.05 },                       "uses": 1, "desc": "恢復 5% 生命值（辨識不出元素時給的保底道具）" }
   ],
-  "fallback": "leaf_charm"
+  "fallback": "spark_shard",
+  "maxExtraSlots": 2
 }
