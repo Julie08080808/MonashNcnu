@@ -12,24 +12,37 @@ import { analyzeScenePhoto, analyzeItemPhoto } from './recognition.js';
 const ELEMENTS = ['metal', 'wood', 'water', 'fire', 'earth'];
 
 export class GameSession {
-  constructor({ engine, ui, rules, items, onStatus = () => {} }) {
+  /**
+   * @param preferredHero 選角階段預設選中的角色（沒給就用上次選的）
+   * @param onMatchEnd    對戰結束時呼叫（拿到 ranking），index.html 用來通知資料庫
+   * @param onLeave       按「離開」時呼叫；沒給就重新整理頁面（demo.html 的行為）
+   */
+  constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null }) {
     this.engine = engine; this.ui = ui; this.rules = rules; this.itemTable = items; this.onStatus = onStatus;
+    this.preferredHero = preferredHero; this.onMatchEndCb = onMatchEnd; this.onLeave = onLeave;
     this.active = false; this.room = null; this.phase = null; this.me = null; this.names = new Map();
     this.picker = new CharacterSelect({
-      current: localStorage.getItem('ga-hero') || 'aero',
+      current: this._heroDefault(),
       onConfirm: id => { this.net?.send('pickHero', { heroId: id }); this.picked = true; this._render(); },
     });
   }
+  _heroDefault() { return CHARACTERS[this.preferredHero] ? this.preferredHero : (localStorage.getItem('ga-hero') || 'aero'); }
 
   /* ------------------------------------------------------------ joining */
-  async host(name, { bots = 0 } = {}) {
-    const code = newRoomCode();
+  async host(name, { bots = 0, code = newRoomCode() } = {}) {
     this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable });
     await this._connect(code, name);
     for (let i = 0; i < bots; i++) this.net.send('addBot');
     return code;
   }
-  async join(code, name) { await this._connect(String(code).trim(), name); }
+  /** retryMs > 0：房主可能還沒開好伺服器，持續重試到這個時間為止 */
+  async join(code, name, { retryMs = 0 } = {}) {
+    const until = Date.now() + retryMs;
+    for (;;) {
+      try { return await this._connect(String(code).trim(), name); }
+      catch (err) { if (this.disposed || Date.now() > until || /已經開始|已滿/.test(err.message)) throw err; await new Promise(r => setTimeout(r, 800)); }
+    }
+  }
   async _connect(code, name) {
     const net = this.net = new LocalClient(code);
     const on = (t, fn) => net.on(t, fn.bind(this));
@@ -44,7 +57,13 @@ export class GameSession {
     this.engine.authority = 'server'; this.engine.demoCombat = false;
     this._clearPlayers();
   }
-  leave() { this.net?.close(); this.server?.close(); clearInterval(this._sendTimer); location.reload(); }
+  leave() { if (this.onLeave) return this.onLeave(); this.dispose(); location.reload(); }
+  dispose() {
+    this.disposed = true; this.active = false;
+    clearInterval(this._sendTimer);
+    this.net?.close(); this.server?.close(); this.net = this.server = null;
+    this.picker.dispose();
+  }
 
   /* ------------------------------------------------------------ actions from the UI */
   send(t, d) { this.net?.send(t, d); }
@@ -86,7 +105,7 @@ export class GameSession {
   }
   _enterPhase(phase) {
     if (phase === 'lobby') { this.picked = false; this.ui.hud.hide(); this._clearPlayers(); }
-    if (phase === 'heroSelect') { this.picked = false; this.picker.current = localStorage.getItem('ga-hero') || 'aero'; this.picker.open({ closable: false }); }
+    if (phase === 'heroSelect') { this.picked = false; this.picker.current = this._heroDefault(); this.picker.open({ closable: false }); }
     else if (this.picker.isOpen) this.picker.close();
     if (phase === 'itemPhoto') this.engine.inputs.setEnabled(false);
   }
@@ -185,6 +204,7 @@ export class GameSession {
     this.result = d;
     this.ui.hud.hide();
     this._render();
+    this.onMatchEndCb?.(d);
   }
 }
 

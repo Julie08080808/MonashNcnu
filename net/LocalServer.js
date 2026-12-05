@@ -1,10 +1,11 @@
 // 假伺服器（LocalServer）：在房主的分頁裡執行，完整模擬 C 的後端行為，讓 A 不用等後端就能測整個流程。
-// 其他分頁透過 BroadcastChannel 連進來；也可以加 Bot 補人數。規則來自 data/rules.json（game/rules.js）。
+// 其他玩家透過 RoomBus（Supabase Realtime，跨瀏覽器／裝置）連進來；也可以加 Bot 補人數。規則來自 data/rules.json（game/rules.js）。
 // C 實作正式後端時，可以把這個檔案當成「規格的可執行版本」。
 import { ROSTER, getCharacterConfig, DEFAULT_CHARACTER, CHARACTERS } from '../characters/config/characterConfig.js';
 import { resolveDamage, outgoingMultiplier, maxRawDamage, matchItem, rankPlayers } from '../game/rules.js';
 import { DEFAULT_TEMPLATES } from '../engine/world-generator.js';
 import { mergeSceneSpecs } from '../game/recognition.js';
+import { RoomBus } from './RoomBus.js';
 
 const now = () => Date.now();
 const TEMPLATE_NAMES = ['night_market', 'city', 'park'];
@@ -13,7 +14,8 @@ const BOT_NAMES = ['小藍 Bot', '阿紫 Bot', '小橘 Bot', '阿綠 Bot', '小�
 export class LocalServer {
   constructor(roomId, { rules, items }) {
     this.roomId = roomId; this.rules = rules; this.items = items;
-    this.ch = new BroadcastChannel(`ga-room-${roomId}`);
+    this.ch = new RoomBus(roomId); // 跨瀏覽器：Supabase Realtime；離線時退回 BroadcastChannel
+    this.ready = this.ch.ready;
     this.ch.onmessage = e => { const m = e.data; if (m?.to === 'server') this._handle(m.from, m.t, m.d || {}); };
     this.players = new Map(); this.capsules = new Map(); this.hostId = null;
     this.phase = 'lobby'; this.deadline = 0; this.world = null; this.seq = 0;

@@ -5,7 +5,7 @@
 Glitch Street is a static HTML, CSS, and JavaScript app. Supabase provides anonymous authentication, PostgreSQL storage, room RPCs, and Realtime Postgres Changes. Anonymous users in separate browser profiles get independent authenticated sessions.
 
 - `js/supabase-client.js` creates the shared Supabase client from the configured project URL and publishable key.
-- `js/app.js` owns authentication, lobby membership, room and player subscriptions, the countdown, and screen transitions.
+- `js/game-app.js` (loaded by `index.html`) owns authentication, lobby membership, room and player subscriptions, and screen transitions. The original standalone lobby (`js/app.js`) was removed; `index.html` is now the single game entry.
 - `rooms` stores the room code, host, status, shared start time, and map data. `players` stores room membership and registered nicknames. `match_logs` exists in the database. The current lifecycle has no match-log writes.
 
 ## Lifecycle and integration points
@@ -39,11 +39,11 @@ Countdown displays depend on the device clock. PostgreSQL enforces the finish de
 
 ## Unified game entry
 
-Serve the repository root with Live Server and open `/game.html`, for example `http://127.0.0.1:5500/game.html`. The original `index.html` lobby and `demo.html` arena remain tracked standalone entries. If local backups are needed, copy them to a separate locally ignored directory and leave the tracked files in place.
+Serve the repository root with Live Server and open `/` (`index.html`), for example `http://127.0.0.1:5500/`. `game.html` was renamed to `index.html`; the old lobby-only `index.html` and `js/app.js` were removed (they remain in git history at `ffa208f`). `demo.html` stays as the standalone practice / bot-test entry.
 
 `js/game-app.js` uses the existing Supabase client and controls the lobby, shared countdown, and result screen. It calls `initializeGame({ container, roomId, roomCode, userId, nickname, isHost, mapData, startedAt })` once when the playing room snapshot supplies the shared map. `destroyGame()` cancels unfinished loading, detaches controls, and destroys the renderer when the room changes or finishes.
 
-The arena uses the vendored Three.js build and `MazeEngine`. Its existing input manager handles movement, running, and jumps. The camera follows the player and accepts wheel or button zoom. Attack, skill, and element controls act on local practice targets. The integrated entry bypasses `RoomUI`, `GameSession`, and the standalone `LocalServer` and `NetClient` room flow.
+After `start_game`, `js/game-adapter.js` runs the full match flow with `GameSession`, `RoomUI`, `LocalServer` and `NetClient`: scene photo → hero select → item photo → countdown → match → result. The database host's tab runs `LocalServer`; every client connects with the room id through `net/RoomBus.js` (Supabase Realtime Broadcast, so different browsers and phones work). When the match ends, the host calls `finish_game` and every client shows the ranking. Because the photo and selection phases make a room last longer than five minutes, clients only call `finish_game` on their own as a safety net after 15 minutes.
 
 ### Shared map format
 

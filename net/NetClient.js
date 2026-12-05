@@ -1,5 +1,7 @@
 // 網路轉接層。遊戲只認得 NetClient 的 on / send，不在乎背後是假伺服器還是 C 的正式後端。
-//   LocalClient     — 同一台電腦的多個分頁，用 BroadcastChannel 連到房主分頁裡的 LocalServer
+import { RoomBus } from './RoomBus.js';
+
+//   LocalClient     — 用 RoomBus（Supabase Realtime）連到房主分頁裡的 LocalServer，不同瀏覽器／手機都能加入
 //   WebSocketClient — 給 C 的正式後端用（訊息格式見 net/protocol.js）
 export class NetClient {
   constructor() { this.handlers = new Map(); this.id = null; this.roomId = null; }
@@ -15,7 +17,7 @@ export class LocalClient extends NetClient {
   constructor(roomId) {
     super();
     this.roomId = roomId; this.cid = 'c_' + uid();
-    this.ch = new BroadcastChannel(`ga-room-${roomId}`);
+    this.ch = new RoomBus(roomId);
     this.ch.onmessage = e => { const m = e.data; if (m?.to === this.cid || m?.to === '*') this._dispatch(m.t, m.d); };
     this._unload = () => this.send('leave', {});
     window.addEventListener('pagehide', this._unload);
@@ -23,7 +25,8 @@ export class LocalClient extends NetClient {
   }
   send(t, d = {}) { this.ch.postMessage({ to: 'server', from: this.cid, t, d }); }
   /** Join and wait for welcome / reject (times out if no host tab answers). */
-  join(name, timeout = 1500) {
+  async join(name, timeout = 6000) {
+    await this.ch.ready; // 先連上 Supabase 再送 join，否則跨裝置時會誤判找不到房間
     return new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); offW(); offR(); fn(v); };
       const offW = this.on('welcome', d => { this.id = d.id; done(resolve, d); });

@@ -7,7 +7,10 @@
 > ⚠️ Windows 上 `python -m http.server` 可能把 `.js` 以 `text/plain` 回傳，導致 ES module 載入失敗。請改用以下任一方式。
 
 ### 方法 1：VS Code Live Server
-對 `index.html` 右鍵 → `Open with Live Server`。
+對 `index.html` 右鍵 → `Open with Live Server`（遊戲主入口：大廳 → 拍照 → 選角 → 道具 → 對戰 → 結算）。
+- 多人測試：不同瀏覽器或手機直接開同一個網址；同一個瀏覽器開第二位玩家，網址加 `?profile=2`。
+- Live Server 存檔會自動重新整理頁面（會離開房間），多人測試時先不要改檔案。
+- `demo.html`：單機練習與 Bot 測試用。
 
 ### 方法 2：內附伺服器（正確 MIME、無快取）
 ```powershell
