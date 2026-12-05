@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B 開發測試頁</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif;
+         background: #15141a; color: #eee; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .modes { display: flex; gap: 8px; margin-bottom: 12px; }
+  .modes button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid #444;
+                  background: #222; color: #eee; font-size: 15px; }
+  .modes button.on { background: #c9b458; color: #111; border-color: #c9b458; font-weight: bold; }
+  .buttons { display: flex; gap: 8px; }
+  .btn { flex: 1; display: block; text-align: center; padding: 16px 8px; border-radius: 12px;
+         background: #3fa9f5; color: #fff; font-size: 17px; font-weight: bold; cursor: pointer; user-select: none; }
+  .btn.alt { background: #4caf50; }
+  .btn input { display: none; }
+  .busy .btn { opacity: .4; pointer-events: none; }
+  .hint { color: #999; font-size: 13px; margin: 8px 0 16px; }
+  #loading { display: none; padding: 12px; text-align: center; color: #fff6c8; }
+  .busy #loading { display: block; }
+  #error { display: none; padding: 12px; border-radius: 10px; background: #5a1e1e; color: #ffd0d0; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 12px 0; }
+  td { padding: 6px 4px; border-bottom: 1px solid #333; vertical-align: top; }
+  td:first-child { color: #aaa; width: 34%; }
+  .pass { color: #7ee787; } .fail { color: #ff7b72; } .warn { color: #e3b341; }
+  .previews { display: flex; gap: 8px; }
+  .previews figure { flex: 1; margin: 0; }
+  .previews img { width: 100%; border-radius: 8px; background: #000; }
+  figcaption { font-size: 12px; color: #999; text-align: center; margin-top: 4px; }
+  .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+  .swatch { width: 64px; text-align: center; font-size: 11px; }
+  .swatch div { height: 40px; border-radius: 6px; border: 1px solid #555; }
+  h2 { font-size: 17px; margin: 24px 0 8px; border-top: 1px solid #333; padding-top: 16px; }
+  .row { margin: 8px 0; font-size: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .send { width: 100%; padding: 14px; border-radius: 12px; border: 0; background: #ff5722; color: #fff;
+          font-size: 16px; font-weight: bold; }
+  .send:disabled { opacity: .4; }
+  .card { margin-top: 12px; padding: 12px; border-radius: 10px; background: #222; font-size: 14px; line-height: 1.7; }
+  .chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
+  .cooling .btn { opacity: .4; pointer-events: none; }
+  #cooldown { display: none; margin-top: 8px; padding: 10px; border-radius: 10px; background: #3a3420; color: #fff6c8; text-align: center; }
+  .cooling #cooldown { display: block; }
+  #maze-canvas { width: 100%; max-width: 336px; image-rendering: pixelated; border-radius: 6px; display: block; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>B 開發測試頁 <a href="./" style="font-size:13px;color:#3fa9f5">← 回正式畫面</a></h1>
+
+<div class="modes">
+  <button id="mode-street" class="on">街景（長邊 1024・≤300KB）</button>
+  <button id="mode-item">物品（長邊 768・≤150KB）</button>
+</div>
+
+<div class="buttons">
+  <!-- B1-01：capture="environment" → 直接開後鏡頭 -->
+  <label class="btn">📷 拍照
+    <input id="camera" type="file" accept="image/*" capture="environment">
+  </label>
+  <!-- B1-02：不加 capture → iPhone 才會出現相簿 -->
+  <label class="btn alt">🖼️ 從相簿選
+    <input id="album" type="file" accept="image/*">
+  </label>
+</div>
+<div id="cooldown"></div>
+<p class="hint">直拍一張、橫拍一張，看看右邊「壓縮後」的方向是否和左邊「原圖」一樣。</p>
+
+<div id="loading">⏳ 處理中…（按鈕暫時不能按）</div>
+<div id="error"></div>
+<div id="result"></div>
+
+<section id="b4">
+  <h2>B4 保底測試</h2>
+  <p class="hint">先在上面拍一張照，再按「送出」。AI 成功會看到 source = ai；AI 失敗或太慢會看到 source = fallback 和原因。同一張照片再送一次會走快取，幾乎馬上回來。</p>
+  <div class="row">網路狀況：
+    <label><input type="radio" name="sim" value="" checked> 正常</label>
+    <label><input type="radio" name="sim" value="offline"> 模擬斷網</label>
+    <label><input type="radio" name="sim" value="slow"> 模擬太慢</label>
+  </div>
+  <div class="row" id="glitch-row">錯位程度：<input id="glitch" type="range" min="0" max="100" value="50"> <span id="glitch-val">50</span></div>
+  <button id="send" class="send" disabled>先拍一張照</button>
+  <div id="api-result"></div>
+
+  <h2>顏色 → 五行 小工具</h2>
+  <div class="row"><input id="pick" type="color" value="#3fa9f5"> <span id="pick-out"></span></div>
+</section>
+
+<script type="module">
+import { compressImage, PRESETS } from './lib/image.js';
+import { requestMaze, requestWeapon, apiBase } from './lib/api.js';
+import { colorToElement, fallbackWeapon, ELEMENTS } from '../shared/element.js';
+import { cooldownRemaining } from './lib/cooldown.js';
+
+let mode = 'street';
+let last = null; // 最後一次壓縮的結果 { mode, r }
+let busy = false; // 壓縮中
+let sending = false; // 等待 Worker 回應中
+const $ = id => document.getElementById(id);
+
+// B3-06：物品模式冷卻中 → 拍照、相簿、送出都不能按，顯示倒數
+function updateCooldown() {
+  const left = cooldownRemaining();
+  const cooling = mode === 'item' && left > 0;
+  document.body.classList.toggle('cooling', cooling);
+  $('cooldown').textContent = cooling ? `⏳ 冷卻中，${Math.ceil(left / 1000)} 秒後才能再拍物品` : '';
+  if (!busy) $('camera').disabled = $('album').disabled = cooling;
+  if (last && last.mode === 'item' && !sending) $('send').disabled = cooling;
+}
+setInterval(updateCooldown, 200);
+
+for (const m of ['street', 'item']) {
+  $('mode-' + m).onclick = () => {
+    mode = m;
+    $('mode-street').classList.toggle('on', m === 'street');
+    $('mode-item').classList.toggle('on', m === 'item');
+    updateCooldown();
+  };
+}
+
+for (const input of [$('camera'), $('album')]) {
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.value = ''; // 清掉，同一張再選一次也會觸發
+    if (!file) return;
+    await handle(file);
+  };
+}
+
+async function handle(file) {
+  // B1-08：上傳中顯示 Loading、按鈕不能連點
+  busy = true;
+  document.body.classList.add('busy');
+  $('camera').disabled = $('album').disabled = true;
+  $('error').style.display = 'none';
+  $('result').innerHTML = '';
+  try {
+    const preset = PRESETS[mode];
+    const r = await compressImage(file, preset);
+    show(file, r, preset);
+    last = { mode, r };
+    $('send').disabled = false;
+    $('send').textContent = mode === 'street' ? '送出街景 → 拿迷宮' : '送出物品 → 拿武器';
+    $('glitch-row').style.display = mode === 'street' ? '' : 'none';
+  } catch (e) {
+    $('error').textContent = e.code === 'UNSUPPORTED_IMAGE' ? e.message : '發生錯誤：' + e.message;
+    $('error').style.display = 'block';
+  } finally {
+    busy = false;
+    document.body.classList.remove('busy');
+    $('camera').disabled = $('album').disabled = false;
+    updateCooldown();
+  }
+}
+
+function show(file, r, preset) {
+  const kb = n => (n / 1000).toFixed(1) + ' KB';
+  const ok = (cond, yes, no) => `<span class="${cond ? 'pass' : 'fail'}">${cond ? '✅ ' + yes : '❌ ' + no}</span>`;
+  const longEdge = Math.max(r.width, r.height);
+  const shape = r.width === r.height ? '正方形' : r.height > r.width ? '直的' : '橫的';
+  const origUrl = URL.createObjectURL(file);
+  const newUrl = URL.createObjectURL(r.blob);
+
+  $('result').innerHTML = `
+    <div class="previews">
+      <figure><img src="${origUrl}"><figcaption>原圖（瀏覽器顯示）</figcaption></figure>
+      <figure><img src="${newUrl}"><figcaption>壓縮後</figcaption></figure>
+    </div>
+    <table>
+      <tr><td>檔案大小</td><td>${kb(r.originalBytes)} → <b>${kb(r.bytes)}</b><br>
+        ${ok(r.bytes <= preset.maxBytes, '≤ ' + kb(preset.maxBytes), '超過 ' + kb(preset.maxBytes))}</td></tr>
+      <tr><td>尺寸</td><td>${r.width} × ${r.height}（${shape}）<br>
+        ${ok(longEdge <= preset.maxEdge, '長邊 ' + longEdge + ' ≤ ' + preset.maxEdge, '長邊太長')}</td></tr>
+      <tr><td>花費時間</td><td>${r.ms} ms<br>${ok(r.ms <= 1000, '≤ 1 秒', '超過 1 秒')}</td></tr>
+      <tr><td>方向</td><td><span class="warn">👀 請用眼睛比對上面兩張圖方向是否一樣</span></td></tr>
+      <tr><td>JPEG 品質</td><td>${r.quality}${r.quality < preset.quality ? '（太大，已降品質重壓）' : ''}</td></tr>
+      <tr><td>Base64 長度</td><td>${kb(r.base64.length)}（送給 Worker 的文字大小）</td></tr>
+      <tr><td>原始格式</td><td>${file.type || '未知'}</td></tr>
+      <tr><td>主色</td><td><div class="swatches">${r.colors.map(c =>
+        `<div class="swatch"><div style="background:${c}"></div>${c}</div>`).join('')}</div></td></tr>
+    </table>`;
+}
+
+// ───────── B4 保底測試 ─────────
+
+$('glitch').oninput = () => { $('glitch-val').textContent = $('glitch').value; };
+
+$('send').onclick = async () => {
+  if (!last) return;
+  const simulate = document.querySelector('input[name=sim]:checked').value || undefined;
+  const btn = $('send');
+  const label = btn.textContent;
+  sending = true;
+  btn.disabled = true;
+  btn.textContent = '⏳ 等待回應…';
+  const t0 = performance.now();
+  try {
+    if (last.mode === 'item') {
+      const w = await requestWeapon({ image: last.r.base64, colors: last.r.colors }, { simulate });
+      showWeapon(w, performance.now() - t0);
+    } else {
+      const m = await requestMaze({ image: last.r.base64, colors: last.r.colors, glitchLevel: Number($('glitch').value) }, { simulate });
+      showMaze(m, performance.now() - t0);
+    }
+  } catch (e) {
+    $('api-result').innerHTML = e.code === 'COOLDOWN'
+      ? `<div class="card"><span class="warn">⏳ ${e.message}，這次沒有送出（B3-06）</span></div>`
+      : `<div class="card"><span class="fail">❌ ${e.message}</span>（原因：${e.reason}）<br>
+      <span class="hint">B4-07：迷宮斷網時只顯示「請重試」，手機不自己產生迷宮。</span></div>`;
+  } finally {
+    sending = false;
+    btn.disabled = false;
+    btn.textContent = label;
+    updateCooldown();
+  }
+};
+
+function where(src, reason) {
+  return reason && reason.startsWith('client_') ? '📱 手機自己產生' : '☁️ Worker 回傳';
+}
+
+function showWeapon(w, ms) {
+  $('api-result').innerHTML = `<div class="card">
+    <b style="font-size:18px">${w.elementZh}・${w.weaponName}</b> <span class="chip" style="background:${w.color}"></span><br>
+    物品：${w.objectLabel}<br>
+    來源：${where(w.source, w.fallbackReason)}　source = <code>${w.source}</code>，fallbackReason = <code>${w.fallbackReason}</code><br>
+    數值：傷害 ${w.damage}・距離 ${w.range}・角度 ${w.arcDeg}°・特效 ${w.vfx}<br>
+    花費：${Math.round(ms)} ms　（Worker：${apiBase()}）
+  </div>`;
+}
+
+function showMaze(m, ms) {
+  $('api-result').innerHTML = `<div class="card">
+    來源：${where(m.source, m.fallbackReason)}　source = <code>${m.source}</code>，fallbackReason = <code>${m.fallbackReason}</code><br>
+    大小 ${m.size.w}×${m.size.h}・seed ${m.seed}・錯位程度 ${m.glitchLevel}・出生點 ${m.spawns.length} 個・錯位區 ${m.glitchZones.length} 個<br>
+    顏色：${Object.entries(m.palette).map(([k, c]) => `${k} <span class="chip" style="background:${c}"></span>`).join('　')}<br>
+    JSON 大小：${(JSON.stringify(m).length / 1000).toFixed(1)} KB・花費 ${Math.round(ms)} ms<br>
+    <span class="hint">🟢 出生點　🔴 出口　🟣 錯位區</span>
+    <canvas id="maze-canvas"></canvas>
+  </div>`;
+  const s = 16, c = $('maze-canvas');
+  c.width = m.size.w * s; c.height = m.size.h * s;
+  const x = c.getContext('2d');
+  m.grid.forEach((row, y) => [...row].forEach((ch, i) => {
+    x.fillStyle = ch === '#' ? m.palette.wall : m.palette.floor;
+    x.fillRect(i * s, y * s, s, s);
+  }));
+  for (const z of m.glitchZones) {
+    x.fillStyle = 'rgba(190, 80, 255, .45)';
+    x.beginPath(); x.arc((z.x + .5) * s, (z.y + .5) * s, (z.r + .5) * s, 0, Math.PI * 2); x.fill();
+  }
+  const dot = (p, color) => { x.fillStyle = color; x.beginPath(); x.arc((p.x + .5) * s, (p.y + .5) * s, s * .35, 0, Math.PI * 2); x.fill(); };
+  m.spawns.forEach(p => dot(p, '#3ddc84'));
+  dot(m.exit, '#ff3b30');
+}
+
+// 顏色 → 五行 小工具
+function updatePick() {
+  const hex = $('pick').value;
+  const el = colorToElement(hex);
+  const w = fallbackWeapon([hex], 'demo');
+  $('pick-out').innerHTML = `${hex} → <b>${ELEMENTS[el].zh}</b>（${el}）例：${w.weaponName}`;
+}
+$('pick').oninput = updatePick;
+updatePick();
+</script>
+</body>
+</html>

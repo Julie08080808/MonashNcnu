@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+# dist/ 不排除：主辦平台規定網頁作品要附上建置好的靜態檔（npm run build:web 產生）
+
+# 金鑰：絕對不能上傳（B5-02）
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+
+# 每個人自己的 Claude 設定
+.claude/settings.local.json
+# haquaso MCP 設定（寫的是自己電腦的路徑）
+.mcp.json

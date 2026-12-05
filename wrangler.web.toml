@@ -1,0 +1,8 @@
+# 網頁（手機打開的畫面）的部署設定：只放靜態檔案，沒有程式。
+# 部署：npm run deploy:web（會先打包 web/ + shared/ 到 dist/，再上傳）
+# 網址：https://glitch-street.jw0211910.workers.dev
+name = "glitch-street"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./dist"
