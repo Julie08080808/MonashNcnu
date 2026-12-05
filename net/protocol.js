@@ -1,0 +1,41 @@
+// 前後端訊息合約（A ↔ C）。LocalServer（假伺服器）與正式後端都要遵守這份格式。
+// 每則訊息：{ t: 類型, d: 內容 }。座標單位公尺，時間毫秒。
+//
+// ── 客戶端 → 伺服器 ───────────────────────────────────────────────
+//  join        { name }                              加入房間（伺服器回 welcome）
+//  leave       {}
+//  ping        {}                                    每 2 秒心跳；大廳 75 秒、其他階段 disconnectGraceSeconds 沒收到 → 視為離開
+//  addBot      {} / removeBot {}                     （房主，大廳階段；只有假伺服器支援）
+//  start       {}                                    房主開始（大廳 → 拍場景照）
+//  scenePhoto  { spec, colors }                      B 辨識後的 SceneSpec
+//  pickHero    { heroId }
+//  itemPhoto   { colors, features }                  B 辨識後的特徵，伺服器配對道具（每人 ≤ maxItems）
+//  removeItem  { index }
+//  ready       { ready: true|false }
+//  backToLobby {}                                    房主，結算後再來一局
+//  input       { p:[x,y,z], yaw, g, s }              約 15 次/秒
+//  attack      { kind:'attack'|'element'|'skill', element?, dir:[x,y,z] }   只用來讓別人播動畫
+//  hits        { hits:[{ id, raw, element }] }       客戶端判定命中、伺服器檢查後扣血
+//  effect      { kind:'shield'|'heal'|'slow'|'seal', value?, ms?, targets?, target? }
+//  useItem     { index }
+//
+// ── 伺服器 → 客戶端 ───────────────────────────────────────────────
+//  welcome     { id, roomId, host:boolean }
+//  reject      { reason }
+//  room        { roomId, phase, hostId, deadline, players:[{ id, name, bot, heroId, ready, sceneDone, items }] }
+//  scene       { specs, seed }                       所有人用同一 seed 產生同一張地圖
+//  matchStart  { startAt, durationMs, players:[{ id, name, heroId, slot, hp }], capsules:[{ id, spot, hp, maxHp }] }
+//  state       { remainingMs, players:[{ id, p, yaw, g, hp }], capsules:[{ id, hp }] }
+//  fx          { id, kind, element?, dir }           其他人的攻擊動畫
+//  hit         { from, to, damage, hp }
+//  status      { kind:'slow'|'speedBoost', value, ms }   只送給受影響的玩家
+//  eliminated  { id, by, at }
+//  sealed      { from, target, item }
+//  itemUsed    { id, index, item }
+//  matchEnd    { reason:'lastStanding'|'timeUp'|'allOut', ranking:[{ id, name, heroId, rank, alive, hp, kills, damageDealt, survivedMs }] }
+//
+// 出生點：伺服器只給 slot 編號（0–5），座標由客戶端用 game/rules.js 的 spawnSlots(world) 算（同 seed → 同結果）。
+// 膠囊：spot = world.enemySpots 的索引。
+
+export const PHASES = ['lobby', 'scenePhoto', 'heroSelect', 'itemPhoto', 'countdown', 'match', 'result'];
+export const PHASE_LABELS = { lobby: '大廳', scenePhoto: '上傳場景照片', heroSelect: '選擇角色', itemPhoto: '拍攝初始道具', countdown: '準備開始', match: '對戰中', result: '結算' };

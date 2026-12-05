@@ -1,0 +1,31 @@
+{
+  "sceneId": "city",
+  "sceneType": "city",
+  "theme": { "name": "stylized-neon", "groundColor": "#3f4b57", "accentColor": "#7ce1ff", "lightColor": "#ffd9a0" },
+  "buildings": [
+    { "variant": "convenience", "signText": "24H 便利商店" },
+    { "variant": "apartment" },
+    { "variant": "brick", "signText": "咖啡" },
+    { "variant": "pharmacy" },
+    { "variant": "apartment", "wallColor": "#a9c0d6" },
+    { "variant": "hotel" },
+    { "variant": "laundry" },
+    { "variant": "apartment", "wallMaterial": "wallTiles", "wallColor": "#d9c9b0" }
+  ],
+  "objects": [
+    { "type": "street_lamp", "quantity": 12 },
+    { "type": "traffic_light", "quantity": 4 },
+    { "type": "scooter", "quantity": 14 },
+    { "type": "van", "quantity": 3 },
+    { "type": "utility_pole", "quantity": 6 },
+    { "type": "vending_machine", "quantity": 3 },
+    { "type": "trash_bin", "quantity": 3 },
+    { "type": "traffic_cone", "quantity": 6 },
+    { "type": "planter", "quantity": 5 },
+    { "type": "bus_stop", "quantity": 1 },
+    { "type": "power_box", "quantity": 3 },
+    { "type": "signboard", "quantity": 2 },
+    { "type": "crate_stack", "quantity": 2 }
+  ],
+  "features": ["crossroads", "crosswalks", "parked_scooters"]
+}

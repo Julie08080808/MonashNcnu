@@ -1,0 +1,14 @@
+{
+  "name": "stylized-neon",
+  "skyTop": "#070b1e",
+  "skyBottom": "#221642",
+  "exposure": 1.0,
+  "hemiSky": "#5a6cd8",
+  "hemiGround": "#2a1530",
+  "hemiIntensity": 0.62,
+  "moonColor": "#9db2ff",
+  "moonIntensity": 0.95,
+  "envIntensity": 0.32,
+  "lightBase": 8,
+  "bloom": { "strength": 0.45, "radius": 0.38, "threshold": 1.1 }
+}
