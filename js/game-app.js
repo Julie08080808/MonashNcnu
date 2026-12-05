@@ -1,4 +1,5 @@
 import { supabase } from "./supabase-client.js";
+import { logRealtimeIssue } from "./realtime-diagnostics.js";
 import { initializeGame, destroyGame } from "./game-adapter.js";
 
 const statusElement = document.getElementById("status");
@@ -134,12 +135,13 @@ async function testConnection() {
     }
 }
 
+function roomPlayersQuery(roomId) {
+    return supabase.from("players").select("nickname, user_id").eq("room_id", roomId);
+}
+
 async function refreshPlayers(roomId, visit) {
     const version = ++playerRefreshVersion;
-    const { data, error } = await supabase
-        .from("players")
-        .select("nickname, user_id")
-        .eq("room_id", roomId);
+    const { data, error } = await roomPlayersQuery(roomId);
 
     if (visit !== roomVisit || version !== playerRefreshVersion) return;
     if (error) throw error;
@@ -219,13 +221,14 @@ function subscribeToPlayers(roomId, visit) {
         }, refresh);
 
     void refresh();
-    playersChannel.subscribe((status) => {
+    playersChannel.subscribe((status, error) => {
         if (visit !== roomVisit) return;
 
         if (status === "SUBSCRIBED") {
             playerSyncElement.textContent = "";
             void refresh();
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            logRealtimeIssue("Players Subscription", status, error);
             playerSyncElement.textContent = "玩家名單即時同步失敗，名單可能不是最新狀態。";
         }
     });
@@ -288,6 +291,21 @@ function startCountdown(startedAt) {
     updateCountdown();
 }
 
+async function startArena(room, signal) {
+    const { data: players, error } = await roomPlayersQuery(room.id).abortSignal(signal);
+    if (signal.aborted) return;
+    if (error) throw error;
+
+    await initializeGame({
+        container: gameContainer,
+        roomId: room.id,
+        userId: currentUserId,
+        players,
+        mapData: room.map_data,
+        startedAt: room.started_at
+    });
+}
+
 function handleRoomState(room) {
     if (room.id !== currentRoomId || currentRoomStatus === "finished") return;
 
@@ -299,19 +317,9 @@ function handleRoomState(room) {
         if (gameScreen.hidden) showGameScreen();
         startCountdown(room.started_at);
         if (Object.hasOwn(room, "map_data") && !gameInitialization) {
-            const initialization = initializeGame({
-                container: gameContainer,
-                roomId: currentRoomId,
-                roomCode: currentRoomCode,
-                userId: currentUserId,
-                nickname: currentNickname,
-                isHost,
-                mapData: room.map_data,
-                startedAt: room.started_at
-            });
-            gameInitialization = initialization;
-            initialization.catch(error => {
-                if (gameInitialization !== initialization) return;
+            const initialization = gameInitialization = new AbortController();
+            startArena(room, initialization.signal).catch(error => {
+                if (initialization.signal.aborted) return;
                 gameNotice.hidden = false;
                 gameNotice.textContent = "載入遊戲失敗：" + error.message;
                 console.error(error);
@@ -320,6 +328,7 @@ function handleRoomState(room) {
         return;
     }
 
+    gameInitialization?.abort();
     gameInitialization = null;
     destroyGame();
     stopCountdown();
@@ -353,6 +362,7 @@ async function refreshRoom(roomId, visit) {
 }
 
 function subscribeToRoom(roomId, visit) {
+    const syncWarning = "房間即時同步連線失敗。";
     roomChannel = supabase
         .channel("room-state-" + roomId + "-" + visit)
         .on("postgres_changes", {
@@ -366,10 +376,11 @@ function subscribeToRoom(roomId, visit) {
             handleRoomState(payload.new);
         });
 
-    roomChannel.subscribe(async (status) => {
+    roomChannel.subscribe(async (status, error) => {
         if (visit !== roomVisit) return;
 
         if (status === "SUBSCRIBED") {
+            if (errorElement.textContent === syncWarning) setError();
             try {
                 await refreshRoom(roomId, visit);
             } catch (error) {
@@ -378,7 +389,8 @@ function subscribeToRoom(roomId, visit) {
         }
 
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-            setError("房間即時同步連線失敗。");
+            logRealtimeIssue("Room Subscription", status, error);
+            setError(syncWarning);
         }
     });
 }

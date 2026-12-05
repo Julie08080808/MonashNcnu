@@ -206,7 +206,7 @@ export class MazeEngine {
     if (this.players.has(id)) this.removePlayer(id);
     const heroId = hero !== undefined ? hero : local ? this.heroId : null;
     if (heroId) {
-      try { return this._addHero({ id, position, hp, local, heroId, remote, name }); }
+      try { return this._addHero({ id, position, hp, local, heroId, remote, name, color: col }); }
       catch (err) { console.error('[hero] failed to create character, using legacy avatar', err); this.onEvent({ type: 'characterLoad', phase: 'fallback', error: err.message }); }
     }
     const c = col || (local ? 0x45d9ff : ELEMENTS[element] || 0xf66b63);
@@ -240,7 +240,7 @@ export class MazeEngine {
     return p;
   }
   /* Playable character: model (BaseCharacter subclass) + shared controller / collider. */
-  _addHero({ id, position, hp, local, heroId, remote = false, name = '' }) {
+  _addHero({ id, position, hp, local, heroId, remote = false, name = '', color }) {
     const config = getCharacterConfig(heroId, local ? this.heroOverrides : {});
     const Builder = HERO_BUILDERS[config.model.builder];
     if (!Builder) throw Error(`no model builder "${config.model.builder}"`);
@@ -251,7 +251,7 @@ export class MazeEngine {
     const g = hero.root, own = [];
     // ground decals stay on the terrain while the body jumps
     const decals = new THREE.Group(); g.add(decals);
-    const c = new THREE.Color(local ? 0x45d9ff : 0xff6d7a);
+    const c = new THREE.Color(color ?? (local ? 0x45d9ff : 0xff6d7a));
     const ringMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(1.6), side: THREE.DoubleSide, transparent: true, opacity: .85, depthWrite: false });
     const ring = new THREE.Mesh(G.ring(.44, .5, 36), ringMat); ring.rotation.x = -Math.PI / 2; ring.position.y = .06; decals.add(ring);
     const halo = new THREE.Mesh(G.plane(1, 1), M.decal('#2fe0c4', .45)); halo.rotation.x = -Math.PI / 2; halo.position.y = .04; halo.scale.set(2.2, 2.2, 1); decals.add(halo);
@@ -261,7 +261,7 @@ export class MazeEngine {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1, .08, .03), barMat); bar.position.z = .02;
     const barRoot = new THREE.Group(); barRoot.position.y = 2.05; barRoot.add(bg, bar); g.add(barRoot);
     own.push(ringMat, bgMat, barMat, bg.geometry, bar.geometry);
-    if (name) { const tag = nameTag(name, local ? '#6dffb0' : config.color); tag.position.y = .26; barRoot.add(tag); own.push(tag.material, tag.material.map); }
+    if (name) { const tag = nameTag(name, color == null ? (local ? '#6dffb0' : config.color) : '#' + c.getHexString()); tag.position.y = .26; barRoot.add(tag); own.push(tag.material, tag.material.map); }
     for (const m of [ring, halo, shadow, bg, bar]) m.userData.noShadow = true;
     const spawn = this.collision ? this.collision.findSafeSpawn(position, config.collision.radius) : [...position];
     this.scene.add(g);
@@ -304,6 +304,7 @@ export class MazeEngine {
   setRemoteState(id, s) {
     const p = this.players.get(id); if (!p?.net || !s?.p) return;
     p.net.pos.set(s.p[0], s.p[1], s.p[2]); p.net.yaw = s.yaw ?? p.net.yaw; p.net.motion.grounded = s.g ?? true;
+    p.net.motion.locomotion = s.s;
     if (p.mesh.position.distanceToSquared(p.net.pos) > 16) p.mesh.position.copy(p.net.pos); // teleports / respawns snap
   }
   /** Local pose for sending to the server. */

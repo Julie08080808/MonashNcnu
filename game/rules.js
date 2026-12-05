@@ -63,7 +63,7 @@ export function matchItem(features, table, { fallback = true } = {}) {
  * Pure function of the world → every client computes the same coordinates; the server only hands out slot indices.
  * `valid(x, z, r)` = engine.valid. Picks the reachable free cell nearest each anchor.
  */
-export function spawnSlots(world, valid, count = 6) {
+export function spawnSlots(world, valid, count = 6, { occupied = [], spacing = 0 } = {}) {
   const { width: W, depth: D } = world.worldSize, step = .5, inset = 2.5;
   const anchors = [[inset, D - inset], [W - inset, inset], [W - inset, D - inset], [inset, inset], [W / 2, inset], [W / 2, D - inset]];
   // flood fill from the main spawn so a corner never lands in a sealed courtyard
@@ -78,15 +78,21 @@ export function spawnSlots(world, valid, count = 6) {
       seen[b * GW + a] = 1; q.push([a, b]);
     }
   }
-  return anchors.slice(0, count).map(([ax, az]) => {
+  const allocated = [...occupied];
+  const slots = spacing > 0 ? count : Math.min(count, anchors.length);
+  return Array.from({ length: slots }, (_, slot) => {
+    const [ax, az] = anchors[slot % anchors.length];
     let best = null, bd = Infinity;
     for (let j = 0; j < GD; j++) for (let i = 0; i < GW; i++) {
       if (!seen[j * GW + i]) continue;
       const x = i * step + step / 2, z = j * step + step / 2, d = (x - ax) ** 2 + (z - az) ** 2;
-      if (d < bd && valid(x, z, .55)) { bd = d; best = [x, 0, z]; }
+      if (d < bd && valid(x, z, .55) && allocated.every(([px, , pz]) => Math.hypot(x - px, z - pz) >= spacing)) {
+        bd = d; best = [x, 0, z];
+      }
     }
-    return best || [...s];
-  });
+    if (best) allocated.push(best);
+    return best || (spacing === 0 ? [...s] : null);
+  }).filter(Boolean);
 }
 
 /* ---------------------------------------------------------------- ranking */

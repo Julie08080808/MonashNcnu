@@ -139,7 +139,10 @@ export class CharacterAnimator {
       if (this.oneShot.t >= this.oneShot.duration && this.oneShot.state !== STATES.DEATH) this.oneShot = null;
     }
     if (this.oneShot) next = this.oneShot.state;
-    else if (!c.grounded) next = c.velocity.y > .5 ? STATES.JUMP : STATES.FALL;
+    else if (!c.grounded) next = c.locomotion === STATES.JUMP || c.locomotion === STATES.FALL
+      ? c.locomotion : c.velocity.y > .5 ? STATES.JUMP : STATES.FALL;
+    else if (speed > .25 && c.locomotion === STATES.RUN) next = STATES.RUN;
+    else if (speed > .25 && c.locomotion === STATES.WALK) next = STATES.WALK;
     else if (speed > m.runSpeed * this.config.runThreshold) next = STATES.RUN;
     else if (speed > .25) next = STATES.WALK;
     else next = STATES.IDLE;
