@@ -26,8 +26,9 @@ export function calculateDamage(base, attack, defense) {
 }
 
 export const QUALITY = {
-  high: { pixelRatio: 2, shadow: 2048, bloom: true, lights: 10, label: '高畫質' },
-  low: { pixelRatio: 1, shadow: 1024, bloom: false, lights: 5, label: '省電模式' },
+  high: { pixelRatio: 2, shadow: 2048, shadows: true, bloom: true, lights: 10, label: '高畫質' },
+  // 手機：不畫即時陰影（場上約 500 個會投影的物件，陰影那一輪幾乎讓繪製量加倍），點光源也減半
+  low: { pixelRatio: 1, shadow: 1024, shadows: false, bloom: false, lights: 4, label: '省電模式' },
 };
 export function detectQuality() {
   const coarse = matchMedia?.('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 820;
@@ -104,6 +105,7 @@ export class MazeEngine {
       this.moonDir = new THREE.Vector3(...t.moonDir).normalize();
 
       this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
+      this.pickupGroup = new THREE.Group(); this.scene.add(this.pickupGroup); this.pickups = new Map();
       this.players = new Map(); this.effects = []; this.facing = new THREE.Vector3(1, 0, 0);
       this.lastAttack = -Infinity; this.lastSkill = -Infinity; this.timers = []; this.last = performance.now();
       this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collision = null;
@@ -126,7 +128,8 @@ export class MazeEngine {
     const name = q === 'auto' ? detectQuality() : (QUALITY[q] ? q : 'high');
     this.quality = name; const Q = QUALITY[name];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pixelRatio));
-    if (this.moon) { this.moon.shadow.mapSize.set(Q.shadow, Q.shadow); this.moon.shadow.map?.dispose(); this.moon.shadow.map = null; }
+    this.renderer.shadowMap.enabled = Q.shadows;
+    if (this.moon) { this.moon.castShadow = Q.shadows; this.moon.shadow.mapSize.set(Q.shadow, Q.shadow); this.moon.shadow.map?.dispose(); this.moon.shadow.map = null; }
     this.post?.dispose(); this.post = null;
     if (Q.bloom) this.post = new PostFX(this.renderer, this.scene, this.camera, this.theme.bloom);
     for (const l of this.pool) l.removeFromParent();
@@ -157,7 +160,7 @@ export class MazeEngine {
     const t0 = performance.now();
     this.world = world;
     this._clearOcclusion();
-    disposeGeometries(this.worldGroup); this.apron?.removeFromParent();
+    disposeGeometries(this.worldGroup); this.apron?.removeFromParent(); this.clearPickups();
     for (const p of this.players.values()) this._disposePlayer(p);
     this.players.clear(); this.localId = null;
     for (const e of this.effects) disposeGeometries(e.mesh); this.effects = []; this.timers = []; this.lastAttack = this.lastSkill = -Infinity;
@@ -615,8 +618,27 @@ export class MazeEngine {
     }
   }
 
+  /* ---------------------------------------------------------------- field items (場地道具) */
+  /** 地上一個可以撿的道具：發光的寶石 + 光圈，顏色用道具的元素色。位置由伺服器決定。 */
+  addPickup({ id, pos, color = '#9fb8c8' }) {
+    this.removePickup(id);
+    const c = new THREE.Color(color), g = new THREE.Group();
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.32), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.6, roughness: .3 }));
+    gem.position.y = .75;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.45, .62, 24), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = .05;
+    g.add(gem, ring); g.position.set(pos[0], pos[1] || 0, pos[2]);
+    this.pickupGroup.add(g); this.pickups.set(id, { g, gem, phase: Math.random() * 6 });
+  }
+  removePickup(id) {
+    const p = this.pickups?.get(id); if (!p) return;
+    p.g.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); p.g.removeFromParent(); this.pickups.delete(id);
+  }
+  clearPickups() { for (const id of [...(this.pickups?.keys() || [])]) this.removePickup(id); }
+
   update(now) {
     const dt = Math.max(0, Math.min(.05, (now - this.last) / 1000)); this.last = now;
+    for (const pk of this.pickups.values()) { pk.gem.rotation.y += dt * 2; pk.gem.position.y = .75 + Math.sin(now / 400 + pk.phase) * .12; }
     const p = this.players.get(this.localId);
     for (const pl of this.players.values()) {
       if (!pl.hero || pl === p) continue;

@@ -34,6 +34,7 @@
 .ro-preview img{max-width:100%;max-height:160px;border-radius:10px;display:block;margin-bottom:6px}
 .ro-items{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .item-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:130px;padding:10px 8px;border-radius:12px;border:1px solid #35546a;background:linear-gradient(180deg,#1b3447,#152839);text-align:center;font-size:13px}
+.item-card[style*="--c"]{border-color:var(--c);box-shadow:inset 0 0 18px color-mix(in srgb,var(--c) 25%,transparent)}
 .item-card .ic{font-size:30px}
 .item-card small{font-size:11px;line-height:1.35}
 .item-card.empty{justify-content:center;border-style:dashed;cursor:pointer;font-size:26px;color:#7fabc3}
@@ -68,3 +69,22 @@
 .hud-flash.on{animation:hudflash .45s ease-out}
 @keyframes hudflash{from{opacity:1}to{opacity:0}}
 @media (max-width:600px){.ro-items{grid-template-columns:repeat(3,1fr);gap:6px}.item-card{min-height:110px}.hud-items .slot{width:52px;height:52px}}
+
+/* 對戰中拍照補道具（📷）＋辨識中的縮圖 */
+.hud-bar{position:absolute;bottom:10px;left:10px;display:flex;gap:6px;align-items:flex-end}
+.hud-bar .hud-items{position:static}
+.hud-cam{pointer-events:auto;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;width:56px;height:56px;border-radius:12px;border:1px solid #2fe0c4;background:#0b1622d9;font-size:22px;line-height:1}
+.hud-cam span{font-size:10px;margin-top:3px}
+.hud-cam input{display:none}
+.hud-pending{position:absolute;bottom:74px;left:10px;display:flex;gap:6px}
+.hud-pending[hidden]{display:none}
+.hud-pending div{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 4px;border-radius:10px;background:#0b1622e6;border:1px dashed #2fe0c4}
+.hud-pending img,.item-card.pending img{width:36px;height:36px;object-fit:cover;border-radius:8px}
+.item-card.pending{justify-content:center;border-style:dashed;opacity:.85}
+.item-card.pending img{width:64px;height:64px}
+/* 場景照片辨識結果、場地道具設定 */
+.ro-placed{margin:6px 0;padding-left:18px;font-size:12px;columns:2}
+.ro-field-items{margin:10px 0;padding:10px;border-radius:12px;border:1px solid #35546a;background:#122433}
+.ro-field-items .fi-list{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.ro-field-items .fi{display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:999px;border:1px solid var(--c);font-size:12px;cursor:pointer}
+.ro-field-items .fi-count{font-size:12px;display:flex;align-items:center;gap:6px}

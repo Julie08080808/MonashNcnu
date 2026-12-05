@@ -1,0 +1,25 @@
+# 遊戲伺服器（Cloudflare Worker + Durable Objects）：每個房間一個 GameRoom，玩家用 WebSocket 連進來。
+# 部署：在 server/ 資料夾執行 npx wrangler deploy；本機測試：npx wrangler dev
+# 規劃見 docs/backend-plan.md。遊戲規則在 ../net/GameServer.js（和前端共用同一份）。
+name = "glitch-street-game"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[vars]
+# 只用來驗證玩家的登入（publishable key 本來就公開在前端，不是秘密）
+SUPABASE_URL = "https://psdzcfsqedgglvnaclfm.supabase.co"
+SUPABASE_KEY = "sb_publishable_8a6T6IF3VMX-Dsg0wgezJg_Men6zllr"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "GameRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"] # 免費方案只能用 SQLite 型的 Durable Object（我們不存資料，只用記憶體）
+
+# 地圖程式會 import three.js（只用到數學）。瀏覽器靠 import map，這裡要手動對應
+[alias]
+"three" = "../vendor/three/build/three.module.js"
+"three/addons/geometries/RoundedBoxGeometry.js" = "../vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js"
+"three/addons/utils/BufferGeometryUtils.js" = "../vendor/three/examples/jsm/utils/BufferGeometryUtils.js"

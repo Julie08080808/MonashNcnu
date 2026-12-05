@@ -30,6 +30,11 @@ const gameNotice = document.getElementById("notice");
 
 const resultScreen = document.getElementById("result-screen");
 const resultRoomCodeElement = document.getElementById("result-room-code");
+const resultTitleElement = document.getElementById("result-title");
+const resultMineElement = document.getElementById("result-mine");
+const resultTableElement = document.getElementById("result-table");
+const resultSyncElement = document.getElementById("result-sync");
+const backHomeButton = document.getElementById("back-home");
 const testFinishGameButton = document.getElementById("test-finish-game");
 const finishStatusElement = document.createElement("div");
 finishStatusElement.setAttribute("role", "status");
@@ -307,34 +312,40 @@ function showGameScreen() {
 }
 
 function renderResult() {
-    const card = resultScreen.querySelector(".result-card");
-    card.querySelector(".result-table")?.remove();
+    resultTableElement.replaceChildren();
     const summary = getLastSummary();
-    const placeholder = card.querySelector("p:last-of-type");
-    if (!summary?.length) return;
-    if (placeholder && !placeholder.querySelector("strong")) placeholder.hidden = true;
+    if (!summary?.length) {
+        resultTitleElement.textContent = "遊戲結束";
+        resultMineElement.hidden = true;
+        resultSyncElement.textContent = "這一局沒有戰績資料";
+        return;
+    }
+    const winner = summary[0];
+    const me = summary.find(r => r.isMe || r.id === currentUserId);
+    resultTitleElement.textContent = me && me.rank === 1 ? "🏆 你獲勝了！" : `🏆 ${winner.name} 獲勝`;
+    resultMineElement.hidden = !me;
+    if (me) resultMineElement.textContent = `你是第 ${me.rank} 名 · 擊倒 ${me.kills} · 倒下 ${me.deaths ?? 0} · 傷害 ${Math.round(me.damage)}`;
     const table = document.createElement("table");
     table.className = "result-table";
-    const winner = summary[0];
-    const caption = document.createElement("caption");
-    caption.textContent = `🏆 ${winner.name}（${heroLabel(winner.heroId)}）`;
-    table.append(caption);
     const head = table.insertRow();
-    for (const t of ["#", "玩家", "角色", "狀態", "擊倒", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
+    for (const t of ["#", "玩家", "角色", "擊倒", "倒下", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
     for (const r of summary) {
         const row = table.insertRow();
-        const secs = Math.round((r.downAt || 0) / 1000);
-        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.alive ? `存活 ${Math.ceil(r.hp)} HP` : `淘汰 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, r.kills, Math.round(r.damage)]) row.insertCell().textContent = v;
+        const name = r.name + (r.isMe || r.id === currentUserId ? "（你）" : "") + (r.alive === false ? "（離開）" : "");
+        for (const v of [r.rank, name, heroLabel(r.heroId), r.kills, r.deaths ?? 0, Math.round(r.damage)]) row.insertCell().textContent = v;
+        if (r.isMe || r.id === currentUserId) row.className = "me";
     }
-    card.append(table);
+    resultTableElement.append(table);
 }
 
 function showResultScreen() {
     renderResult();
     resultRoomCodeElement.textContent = currentRoomCode;
+    resultSyncElement.textContent = currentRoomStatus === "finished" ? "" : (isHost ? "正在記錄這一局…" : "");
     lobbyScreen.hidden = true;
     gameScreen.hidden = true;
     resultScreen.hidden = false;
+    window.scrollTo(0, 0);
 }
 
 function updateFinishControls() {
@@ -403,8 +414,11 @@ function handleRoomState(room) {
                 heroId: myHeroId,
                 playerIds: [...lobbyPlayers.keys()],
                 onTimer: ms => { showGameTime(ms); },
-                // 對戰結束：房主通知資料庫結束這一局（finish_game 允許房主提前結束），大家一起進結算畫面
-                onMatchOver: () => { if (isHost) setTimeout(() => void finishGame(3), 4000); }
+                // 對戰結束：每個人直接進結算畫面（不用等資料庫）；房主順便通知資料庫結束這一局（finish_game 允許房主提前結束）
+                onMatchOver: () => {
+                    if (isHost) void finishGame(3);
+                    setTimeout(endMatch, 800);
+                }
             });
             gameInitialization = initialization;
             initialization.catch(error => {
@@ -435,6 +449,60 @@ function handleRoomState(room) {
     lobbyScreen.hidden = false;
     gameScreen.hidden = true;
 }
+
+/** 對戰結束：收掉遊戲畫面，顯示結算（房間狀態之後變成 finished 時會再顯示一次，內容一樣） */
+function endMatch() {
+    if (resultScreen.hidden === false || !currentRoomId) return;
+    gameInitialization = null;
+    destroyGame();
+    showResultScreen();
+}
+
+/** 回到主畫面：離開房間，清掉自動回房的記錄，回到建立／加入房間的畫面 */
+async function goHome() {
+    if (isHost && currentRoomStatus === "playing") void finishGame(); // 房主先走也要讓資料庫知道這局結束了
+    try { sessionStorage.removeItem(RESUME_KEY); } catch { /* 無痕模式 */ }
+    const channels = [playersChannel, roomChannel, lobbyPresence].filter(Boolean);
+    playersChannel = roomChannel = lobbyPresence = null;
+    roomVisit += 1;
+    gameInitialization = null;
+    destroyGame();
+    stopCountdown();
+    clearTimeout(finishRetryTimeout);
+    finishRetryTimeout = null;
+    currentRoomId = null;
+    currentRoomCode = null;
+    currentRoomStatus = "waiting";
+    currentStartedAt = null;
+    isHost = false;
+    playerCount = 0;
+    startPending = false;
+    finishPending = false;
+    lobbyPlayers = new Map();
+    lobbyHeroes = new Map();
+
+    currentRoomElement.textContent = "尚未加入房間";
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "尚無玩家";
+    playerListElement.replaceChildren(empty);
+    playerSyncElement.textContent = "";
+    joinInfoElement.textContent = "";
+    roomCodeInput.value = "";
+    finishStatusElement.textContent = "";
+    retryFinishButton.hidden = true;
+    hostControlsElement.hidden = true;
+    setError();
+    setStatus("Supabase connection successed！");
+    resultScreen.hidden = true;
+    gameScreen.hidden = true;
+    lobbyScreen.hidden = false;
+    window.scrollTo(0, 0);
+    showMyHero();
+
+    await Promise.all(channels.map(channel => supabase.removeChannel(channel)));
+}
+backHomeButton.addEventListener("click", () => { void goHome(); });
 
 async function refreshRoom(roomId, visit) {
     const version = ++roomRefreshVersion;
@@ -501,6 +569,7 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     handleRoomState({ id: roomId, status: "waiting" });
 
     currentRoomElement.textContent = roomCode;
+    try { sessionStorage.setItem(RESUME_KEY, roomCode); } catch { /* 無痕模式存不了就算了 */ }
     playerListElement.replaceChildren();
     playerSyncElement.textContent = "";
     setError();
@@ -567,7 +636,10 @@ export async function createRoom(nickname) {
 }
 
 
-export async function joinRoom(roomCode, nickname) {
+// 重新整理頁面後自動回到原本的房間（對戰中也能回去，遊戲伺服器會補送目前的狀態）。sessionStorage = 只在這個分頁有效
+const RESUME_KEY = "glitch-street-resume-room";
+
+export async function joinRoom(roomCode, nickname, { resume = false } = {}) {
     joinInfoElement.textContent = "";
     setError();
     setButtonsDisabled(true);
@@ -593,11 +665,6 @@ export async function joinRoom(roomCode, nickname) {
             throw new Error("找不到這個房間。");
         }
 
-        // 確認遊戲尚未開始
-        if (room.status !== "waiting") {
-            throw new Error("此房間目前無法加入。");
-        }
-
         // 檢查玩家是否已經加入
         const { data: existingPlayer, error: existingError } =
             await supabase
@@ -608,6 +675,13 @@ export async function joinRoom(roomCode, nickname) {
                 .maybeSingle();
 
         if (existingError) throw existingError;
+
+        if (resume && !existingPlayer) throw new Error("已不在這個房間");
+
+        // 確認遊戲尚未開始（已經在名單裡的人可以回到進行中的對戰）
+        if (room.status !== "waiting" && !(existingPlayer && room.status === "playing")) {
+            throw new Error("此房間目前無法加入。");
+        }
 
         if (!existingPlayer) {
             const { error: playerError } = await supabase
@@ -629,6 +703,7 @@ export async function joinRoom(roomCode, nickname) {
         }
 
     } catch (error) {
+        if (resume) { sessionStorage.removeItem(RESUME_KEY); return; } // 房間已經結束：留在大廳就好，不顯示錯誤
         setError(error.message);
         console.error(error);
     } finally {
@@ -775,3 +850,8 @@ joinRoomButton.addEventListener("click", async () => {
 });
 
 testConnection();
+{
+    let saved = null;
+    try { saved = sessionStorage.getItem(RESUME_KEY); } catch { /* 無痕模式 */ }
+    if (saved) void joinRoom(saved, "", { resume: true });
+}

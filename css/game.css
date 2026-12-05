@@ -127,3 +127,19 @@
 .result-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 14px; }
 .result-table caption { font-size: 18px; font-weight: 700; padding: 8px 0; color: #ffe6a6; }
 .result-table th, .result-table td { padding: 6px; border-bottom: 1px solid #2c4a5e; text-align: left; }
+
+/* 結算畫面（index.html #result-screen） */
+.result-kicker { margin: 0 0 6px; font-size: 13px; opacity: .75; letter-spacing: .04em; }
+.result-card h1#result-title { font-size: clamp(24px, 6vw, 34px); color: #ffe6a6; }
+.result-mine { margin: 4px 0 10px; padding: 8px 12px; border-radius: 10px; background: rgba(47, 224, 196, .12); border: 1px solid rgba(47, 224, 196, .45); font-weight: 600; }
+.result-table-wrap { overflow-x: auto; }
+.result-table tr.me td { background: rgba(255, 230, 166, .1); font-weight: 700; }
+.result-sync { min-height: 1.2em; margin: 8px 0 0; font-size: 13px; opacity: .7; }
+.result-actions { display: flex; justify-content: center; gap: 10px; margin-top: 16px; }
+.result-actions button { min-width: 180px; padding: 12px 18px; font-size: 16px; }
+.result-table td:nth-child(2) { word-break: keep-all; }
+@media (max-width: 480px) {
+    .result-card { padding: 20px 14px; }
+    .result-table { font-size: 13px; }
+    .result-table th:nth-child(3), .result-table td:nth-child(3) { display: none; } /* 手機太窄：先隱藏角色欄 */
+}
