@@ -1,0 +1,7 @@
+# 組員的遊戲（根目錄的 index.html）的部署設定：只放靜態檔案。
+# 部署：npm run deploy:game（會先打包到 dist-game/，再上傳）
+name = "glitch-street-game"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./dist-game"

@@ -22,3 +22,7 @@ pic/
 
 # 角色模型原始下載包（61MB，只需要 assets/models/mannequin.glb）
 assets/models/Universal Animation Library*/
+assets/models/KayKit_Adventurers_2.0_FREE/
+
+# 組員遊戲的打包輸出（npm run build:game 產生，不用上傳）
+dist-game/

@@ -3,8 +3,9 @@
 // 房主（資料庫的 host）的分頁負責跑 LocalServer，其他人用房間 id 自動連進來；訊息走 Supabase Realtime（net/RoomBus.js）。
 // 對戰結束時呼叫 onMatchOver(summary)，由 game-app.js 的房主呼叫 finish_game，大家一起進入結算畫面。
 const DEFAULT_MAP = Object.freeze({ template: "night_market", seed: 20261205 });
-const MAP_URL = new URL("../data/templates/night_market.json", import.meta.url);
-const HELP = "WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能 · 1–3 元素 · Q/R/F 道具";
+const MAP_NAMES = ["night_market", "city", "park"];
+const mapUrl = name => new URL(`../data/templates/${MAP_NAMES.includes(name) ? name : "night_market"}.json`, import.meta.url);
+const HELP = "WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · G 撿起／放下 · K 丟出去 · E 使用屬性道具";
 const ELEMENTS = ["fire", "water", "wood"];
 const AUTO_START_WAIT_MS = 12000; // 房主最多等其他人連進來這麼久就自動開始（至少要 2 人）
 
@@ -15,14 +16,13 @@ function bindControls(arena, engine, signal, { canAct, useItem }) {
     const bind = (target, type, listener) => target.addEventListener(type, listener, { signal });
     const click = (selector, action) => {
         const button = arena.querySelector(selector);
-        bind(button, "click", () => {
-            button.blur();
-            if (canAct() || /zoom|quality/.test(selector)) action();
-        });
+        // 用 pointerdown：手指一碰到就出招，不等 click（手機的 click 會慢 / 連點時會被吃掉）
+        const run = () => { button.blur(); if (canAct() || /zoom|quality/.test(selector)) action(); };
+        bind(button, "pointerdown", event => { event.preventDefault(); run(); });
+        bind(button, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); run(); } });
     };
 
     click("#atk", () => engine.attack());
-    click("#skill", () => engine.skill());
     click("#jump", () => engine.jump());
     click("#zoom-in", () => engine.cameraCtl.zoomBy(0.85));
     click("#zoom-out", () => engine.cameraCtl.zoomBy(1.18));
@@ -37,10 +37,7 @@ function bindControls(arena, engine, signal, { canAct, useItem }) {
 
         if (!canAct()) return;
         const key = event.key.toLowerCase();
-        const slot = { q: 0, r: 1, f: 2 }[key];
-        if (slot !== undefined) return useItem(slot);
         if (key === "j") engine.attack();
-        if (key === "e") engine.skill();
         if (["1", "2", "3"].includes(key)) engine.attack({ element: ELEMENTS[Number(key) - 1] });
     });
 
@@ -101,7 +98,7 @@ export function initializeGame(options) {
 function toSummary(ranking = [], myId = null) {
     return ranking.map(p => ({
         rank: p.rank, id: p.id, isMe: p.id === myId, name: p.name, heroId: p.heroId, alive: p.alive, hp: p.hp,
-        kills: p.kills, damage: p.damageDealt, downAt: p.survivedMs
+        kills: p.kills, deaths: p.deaths ?? 0, damage: p.damageDealt, downAt: p.survivedMs
     }));
 }
 
@@ -121,7 +118,7 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
         import("../game/rules.js"),
         import("../game/GameSession.js"),
         import("../ui/RoomUI.js"),
-        fetch(MAP_URL, { signal })
+        fetch(mapUrl(map.template), { signal })
     ]);
     if (!response.ok) throw new Error(`無法讀取地圖（HTTP ${response.status}）。`);
     const [sceneSpec, { rules, items }] = await Promise.all([response.json(), loadRules()]);
@@ -206,7 +203,7 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     notice.textContent = isHost ? "建立遊戲伺服器中…" : "連線到房主…";
     const roomKey = `room-${roomId}`;
     if (isHost) {
-        await session.host(nickname, { code: roomKey });
+        await session.host(nickname, { code: roomKey, template: map.template, seed: map.seed });
         if (signal.aborted) return;
         // 等資料庫名單裡的玩家都連進來再開始；等太久就用已連上的人開始
         const expected = new Set(playerIds).size || 2;
@@ -230,6 +227,8 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     if (signal.aborted) return;
     match.buildings = new BuildingSystem({ engine, session, signal });  // 要在道具之前建立：揮道具時會問它打到哪些建築
     match.props = new PropSystem({ engine, session, container, signal });
+    const { MiniMap } = await import("../systems/MiniMap.js");
+    match.minimap = new MiniMap({ engine, session, container, signal, props: match.props });
 
     bindControls(arena, engine, signal, {
         canAct: () => session.phase === "match" && session.alive,
@@ -254,3 +253,7 @@ export function destroyGame() {
     match.engine?.destroy();
     match.pingBox?.remove();
 }
+
+// 禁止 iOS 雙指縮放與雙擊放大
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });

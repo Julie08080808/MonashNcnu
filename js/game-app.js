@@ -6,6 +6,7 @@ import { CHARACTERS } from "../characters/config/characterConfig.js";
 const statusElement = document.getElementById("status");
 const nicknameInput = document.getElementById("nickname");
 const roomCodeInput = document.getElementById("room-code");
+roomCodeInput.value = "";
 const createRoomButton = document.getElementById("create-room");
 const joinRoomButton = document.getElementById("join-room");
 const errorElement = document.getElementById("error-message");
@@ -154,7 +155,7 @@ function setButtonsDisabled(disabled) {
 }
 
 function generateRoomCode() {
-    const characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    const characters = "0123456789";
     let code = "";
 
     for (let index = 0; index < 6; index += 1) {
@@ -320,14 +321,47 @@ function renderResult() {
     caption.textContent = `🏆 ${winner.name}（${heroLabel(winner.heroId)}）`;
     table.append(caption);
     const head = table.insertRow();
-    for (const t of ["#", "玩家", "角色", "狀態", "擊倒", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
+    for (const t of ["#", "玩家", "角色", "擊倒", "死亡", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
     for (const r of summary) {
         const row = table.insertRow();
-        const secs = Math.round((r.downAt || 0) / 1000);
-        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.alive ? `存活 ${Math.ceil(r.hp)} HP` : `淘汰 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, r.kills, Math.round(r.damage)]) row.insertCell().textContent = v;
+        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.kills, r.deaths ?? 0, Math.round(r.damage)]) row.insertCell().textContent = v;
     }
     card.append(table);
 }
+
+/** 離開目前房間，回到主畫面（大廳）。 */
+async function leaveToLobby() {
+    const chans = [playersChannel, roomChannel, lobbyPresence].filter(Boolean);
+    const roomId = currentRoomId, userId = currentUserId;
+    roomVisit += 1;
+    playersChannel = roomChannel = lobbyPresence = null;
+    lobbyPlayers = new Map(); lobbyHeroes = new Map();
+    stopCountdown(); clearTimeout(finishRetryTimeout); finishRetryTimeout = null;
+    gameInitialization = null; destroyGame();
+    currentRoomId = null; currentRoomCode = null; isHost = false; playerCount = 0;
+    currentRoomStatus = "waiting"; currentStartedAt = null; startPending = false; finishPending = false;
+    currentRoomElement.textContent = "---";
+    playerListElement.replaceChildren(); playerSyncElement.textContent = "";
+    resultScreen.hidden = true; gameScreen.hidden = true; lobbyScreen.hidden = false;
+    roomCodeInput.value = "";
+    updateHostControls();
+    await Promise.allSettled(chans.map(c => supabase.removeChannel(c)));
+    if (roomId && userId) await supabase.from("players").delete().eq("room_id", roomId).eq("user_id", userId).then(() => {}, () => {});
+}
+
+const resultMsg = document.getElementById("result-msg");
+document.getElementById("result-home").addEventListener("click", async () => {
+    resultMsg.textContent = "";
+    await leaveToLobby();
+});
+document.getElementById("result-again").addEventListener("click", async () => {
+    // 房主：直接重新建立房間（房號仍優先用預設的）；其他人：回大廳，等房主建好後按 Join
+    const wasHost = isHost, nickname = currentNickname;
+    resultMsg.textContent = "";
+    await leaveToLobby();
+    if (wasHost && nickname) { try { await createRoom(nickname); } catch (error) { setError(error.message); } }
+    else joinInfoElement.textContent = "請等房主重新建立房間，再按 Join Room（房號欄留空也可以直接加入最新的房間）。";
+});
 
 function showResultScreen() {
     renderResult();
@@ -528,7 +562,7 @@ export async function createRoom(nickname) {
                 .insert({
                     room_code: roomCode,
                     host_id: user.id,
-                    map_data: { template: "night_market", seed: 20261205 }
+                    map_data: { template: ["night_market", "city", "park"][Math.floor(Math.random() * 3)], seed: Math.floor(Math.random() * 1e9) }
                 })
                 .select("id, room_code, host_id")
                 .single();
@@ -575,22 +609,24 @@ export async function joinRoom(roomCode, nickname) {
     try {
         const normalizedCode = roomCode.trim().toUpperCase();
 
-        if (!/^[A-Z0-9]{6}$/.test(normalizedCode)) {
-            throw new Error("房號必須是六碼英數字。");
+        // 房號欄留空 = 快速加入：自動進最新建立（30 分鐘內）、還在等人的房間，不用輸入房號
+        if (normalizedCode && !/^[0-9]{6}$/.test(normalizedCode)) {
+            throw new Error("房號必須是 6 位數字（或留空加入最新的房間）。");
         }
 
         const user = await getAnonymousUser();
 
-        const { data: room, error: roomError } = await supabase
-            .from("rooms")
-            .select("id, room_code, status, host_id")
-            .eq("room_code", normalizedCode)
-            .maybeSingle();
+        let query = supabase.from("rooms").select("id, room_code, status, host_id");
+        query = normalizedCode
+            ? query.eq("room_code", normalizedCode)
+            : query.eq("status", "waiting").gte("created_at", new Date(Date.now() - 30 * 60 * 1000).toISOString()).order("created_at", { ascending: false }).limit(1);
+        const { data: roomRows, error: roomError } = await query;
+        const room = roomRows?.[0] ?? null;
 
         if (roomError) throw roomError;
 
         if (!room) {
-            throw new Error("找不到這個房間。");
+            throw new Error(normalizedCode ? "找不到這個房間。" : "目前沒有在等人的房間，請房主先按 Create Room。");
         }
 
         // 確認遊戲尚未開始
@@ -748,7 +784,7 @@ retryFinishButton.addEventListener("click", () => {
 roomCodeInput.addEventListener("input", () => {
     roomCodeInput.value = roomCodeInput.value
         .toUpperCase()
-        .replace(/[^A-Z0-9]/g, "")
+        .replace(/[^0-9]/g, "")
         .slice(0, 6);
 });
 

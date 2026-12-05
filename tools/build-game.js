@@ -1,0 +1,27 @@
+// 打包「組員的遊戲」（根目錄的 index.html）到 dist-game/，準備部署到 Cloudflare 讓手機打開。
+// 只複製遊戲真的會用到的檔案（不含 node_modules、61MB 的模型原始下載包、測試檔）。
+// 用法：npm run build:game
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const out = path.join(root, 'dist-game');
+const COPY = [
+  'index.html', 'demo.html', 'demo.js', 'maze-engine.js', 'style.css',
+  'css', 'js', 'engine', 'characters', 'game', 'net', 'systems', 'ui', 'data',
+  'vendor/three/build', 'vendor/three/examples/jsm', 'vendor/three/LICENSE',
+  'web/lib/image.js',
+  'assets/models/mannequin.glb', 'assets/models/LICENSE-mannequin.txt',
+  ...['Barbarian', 'Knight', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded', 'Rig_Medium_General', 'Rig_Medium_MovementBasic'].map(n => `assets/models/kaykit/${n}.glb`), 'assets/models/kaykit/LICENSE-KayKit.txt',
+];
+
+fs.rmSync(out, { recursive: true, force: true });
+let files = 0, bytes = 0;
+for (const rel of COPY) {
+  const from = path.join(root, rel);
+  if (!fs.existsSync(from)) { console.warn('略過（找不到）：', rel); continue; }
+  const to = path.join(out, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.cpSync(from, to, { recursive: true, filter: src => { if (fs.statSync(src).isFile()) { files++; bytes += fs.statSync(src).size; } return true; } });
+}
+console.log(`完成：dist-game/（${files} 個檔案，${(bytes / 1e6).toFixed(1)} MB）`);

@@ -9,7 +9,7 @@
 //  start       {}                                    房主開始（大廳 → 拍場景照）
 //  scenePhoto  { spec, colors }                      B 辨識後的 SceneSpec
 //  pickHero    { heroId }
-//  itemPhoto   { colors, features }                  B 辨識後的特徵，伺服器配對道具（每人 ≤ maxItems）
+//  itemPhoto   { photo:{label,color,element} }       拍照 AI 辨識的物品；對戰時變成隨機掉落的道具（舊格式 { colors, features } 仍可用）
 //  removeItem  { index }
 //  ready       { ready: true|false }
 //  backToLobby {}                                    房主，結算後再來一局
@@ -19,6 +19,7 @@
 //  effect      { kind:'shield'|'heal'|'slow'|'seal', value?, ms?, targets?, target? }
 //  useItem     { index }
 //  pickup      { id }                                撿起地上的場景道具（伺服器檢查距離、是否已被撿走）
+//  throw       { dir:[x,y,z] }                       把手上的道具丟出去（伺服器算飛行和命中，打到人／建築造成傷害，落地消失）
 //  drop        {}                                    放下手上的道具
 //  propSwing   { b:[建築id…] }                       用道具揮擊一次（伺服器扣耐久；b＝客戶端認為打到的建築，伺服器檢查距離後自己算傷害）
 //
@@ -35,8 +36,9 @@
 //  eliminated  { id, by, at }
 //  sealed      { from, target, item }
 //  itemUsed    { id, index, item }
+//  propArt     { art:{ 道具id: [向量圖形…] } }          拍照道具的圖案（開始時送一次）
 //  building    { id, hp, max, by }                   建築被打到後的血量（hp=0 → 倒塌，所有人都要讓它倒、地方變可走）
-//  props       { props:[{ id, kind, pos, held, dur }] }   場景道具全部狀態（held＝拿著它的玩家 id 或 null，dur＝剩幾次）
+//  props       { props:[{ id, kind, pos, held, dur, fly, label?, color? }] }   場景道具全部狀態（held＝拿著它的玩家 id 或 null，dur＝剩幾次）
 //  matchEnd    { reason:'lastStanding'|'timeUp'|'allOut', ranking:[{ id, name, heroId, rank, alive, hp, kills, damageDealt, survivedMs }] }
 //
 // 出生點：伺服器只給 slot 編號（0–5），座標由客戶端用 game/rules.js 的 spawnSlots(world) 算（同 seed → 同結果）。

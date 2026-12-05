@@ -17,7 +17,7 @@ MOCK_AI = "off"
 PAGES_PROJECT = "glitch-street"
 # 正式網頁的網址（wrangler.web.toml 部署的那個），多個用逗號隔開
 # 第二個是主辦平台（吃客松）的網站預覽網域
-PRODUCTION_ORIGINS = "https://glitch-street.jw0211910.workers.dev,https://haquaso.vito1317.com,https://haquaso-app.vito1317.com"
+PRODUCTION_ORIGINS = "https://glitch-street.jw0211910.workers.dev,https://glitch-street-game.jw0211910.workers.dev,https://haquaso.vito1317.com,https://haquaso-app.vito1317.com"
 # 主辦的預覽放在沙箱 iframe 裡，請求的 Origin 是 "null"。on＝放行（比賽期間需要），off＝擋掉
 ALLOW_NULL_ORIGIN = "on"
 

@@ -1,15 +1,15 @@
 {
   "_note": "對戰規則（A 設計）。標 TODO 的是暫定值，定案後直接改這裡；LocalServer 與前端都讀這份。",
   "players": { "min": 2, "max": 6 },
-  "matchSeconds": 300,
+  "matchSeconds": 300, "respawnSeconds": 10,
   "countdownSeconds": 3,
   "hp": 100,
   "spawnInvulnerableSeconds": 3,
   "spawnLayout": "corners+edges",
   "timeoutTiebreak": ["hpPercent", "damageDealt", "kills"],
-  "phaseTimeouts": { "scenePhoto": 90, "heroSelect": 40, "itemPhoto": 90 },
+  "phaseTimeouts": { "scenePhoto": 90, "heroSelect": 40, "itemPhoto": 180 },
   "allowDuplicateHeroes": true,
-  "maxItems": 3,
+  "maxItems": 5,
   "fallbackItemWhenUnrecognized": true,
   "capsules": {
     "perPlayer": 2, "min": 4, "max": 12,

@@ -3,10 +3,10 @@
 import { getCharacterConfig, CHARACTERS } from '../characters/config/characterConfig.js';
 
 export const DEFAULT_RULES = {
-  players: { min: 2, max: 6 }, matchSeconds: 300, countdownSeconds: 3, hp: 100, spawnInvulnerableSeconds: 3,
+  players: { min: 2, max: 6 }, matchSeconds: 300, respawnSeconds: 10, countdownSeconds: 3, hp: 100, spawnInvulnerableSeconds: 3,
   spawnLayout: 'corners+edges', timeoutTiebreak: ['hpPercent', 'damageDealt', 'kills'],
-  phaseTimeouts: { scenePhoto: 90, heroSelect: 40, itemPhoto: 90 }, allowDuplicateHeroes: true,
-  maxItems: 3, fallbackItemWhenUnrecognized: true,
+  phaseTimeouts: { scenePhoto: 90, heroSelect: 40, itemPhoto: 180 }, allowDuplicateHeroes: true,
+  maxItems: 5, fallbackItemWhenUnrecognized: true,
   capsules: { perPlayer: 2, min: 4, max: 12, hp: 60, respawnSeconds: 45, drop: 'healOrItem' },
   friendlyFire: true, hitInvulnerableSeconds: 0, disconnectGraceSeconds: 30, netTickHz: 15,
 };
@@ -23,12 +23,13 @@ export async function loadRules() {
 
 /* ---------------------------------------------------------------- damage */
 /** Final damage a target takes. raw already includes the attacker's stats and 五行 counter. */
-export function resolveDamage(raw, target, now) {
+export function resolveDamage(raw, target, now, attacker = null) {
   if (!target || target.hp <= 0) return 0;
   if (target.invulnUntil && now < target.invulnUntil) return 0;
   let k = 1;
   if (target.heroId) k *= getCharacterConfig(target.heroId).combat.damageTakenMultiplier;
   for (const s of target.statuses || []) if (s.kind === 'shield' && now < s.until) k *= s.value;
+  for (const s of attacker?.statuses || []) if (s.kind === 'pierce' && now < s.until && k < 1) k += (1 - k) * s.value;   // 金：無視部分防禦
   return Math.max(1, Math.round(raw * k));
 }
 /** Outgoing multiplier from the attacker's buffs (e.g. damageBoost items). */
@@ -95,15 +96,13 @@ export function spawnSlots(world, valid, count = 6) {
  * in reverse order of elimination (survived longest = higher). Returns [{ id, rank, ... }].
  */
 export function rankPlayers(players, rules) {
-  const alive = players.filter(p => !p.eliminatedAt), dead = players.filter(p => p.eliminatedAt);
-  const key = { hpPercent: p => p.hp / (p.maxHp || 100), damageDealt: p => p.damageDealt || 0, kills: p => p.kills || 0 };
-  alive.sort((a, b) => { for (const k of rules.timeoutTiebreak || []) { const d = (key[k]?.(b) ?? 0) - (key[k]?.(a) ?? 0); if (Math.abs(d) > 1e-9) return d; } return 0; });
-  dead.sort((a, b) => b.eliminatedAt - a.eliminatedAt);
+  // 復活制：排名看擊倒數 → 造成傷害 → 死亡次數（少的在前）；斷線／離開的排最後
+  const key = p => [p.out ? 0 : 1, p.kills || 0, p.damageDealt || 0, -(p.deaths || 0)];
+  const cmp = (a, b) => { const A = key(a), B = key(b); for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) return B[i] - A[i]; return 0; };
+  const sorted = [...players].sort(cmp);
   let rank = 0, prev = null;
-  return [...alive, ...dead].map((p, i) => {
-    // ties (alive with identical tiebreak values) share a rank
-    const same = prev && !p.eliminatedAt && !prev.eliminatedAt && (rules.timeoutTiebreak || []).every(k => (key[k]?.(p) ?? 0) === (key[k]?.(prev) ?? 0));
-    if (!same) rank = i + 1; prev = p;
-    return { id: p.id, name: p.name, heroId: p.heroId, rank, alive: !p.eliminatedAt, hp: p.hp, kills: p.kills || 0, damageDealt: p.damageDealt || 0, survivedMs: p.survivedMs ?? null };
+  return sorted.map((p, i) => {
+    if (!prev || cmp(prev, p) !== 0) rank = i + 1; prev = p;
+    return { id: p.id, name: p.name, heroId: p.heroId, rank, alive: !p.out, hp: p.hp, kills: p.kills || 0, deaths: p.deaths || 0, damageDealt: p.damageDealt || 0, survivedMs: p.survivedMs ?? null };
   });
 }

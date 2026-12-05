@@ -33,3 +33,9 @@
   #rotate-hint .rot-icon { font-size: 64px; animation: rot 1.6s ease-in-out infinite; }
   @keyframes rot { 0%, 30% { transform: rotate(0); } 70%, 100% { transform: rotate(-90deg); } }
 }
+
+/* 不要雙擊 / 雙指縮放整個畫面 */
+html,body{touch-action:manipulation;-webkit-text-size-adjust:100%}
+
+/* touch-action 不會繼承，要套在每個元素上，iOS 才不會雙擊放大 */
+*{touch-action:manipulation}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拍照道具怎麼生成（動畫展示）</title>
+<style>
+body{margin:0;background:#0b1520;color:#eef8ff;font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+main{width:min(980px,100%);padding:14px;box-sizing:border-box}
+h1{font-size:20px;margin:0 0 4px}small{color:#9fb8c8}
+.row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+.step{background:#12283a;border:1px solid #2c4a5e;border-radius:14px;padding:10px;text-align:center;position:relative;opacity:.35;transition:.4s}
+.step.on{opacity:1;border-color:#2fe0c4}
+.step b{display:block;margin-bottom:6px;font-size:13px;color:#7dffd9}
+canvas{width:100%;aspect-ratio:1;background:#0b1824;border-radius:10px;display:block}
+.tag{margin-top:6px;min-height:38px;font-size:13px}
+.els{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin:8px 0}
+.els button{padding:8px 2px;border-radius:10px;border:2px solid var(--c);background:#10202e;color:#fff;font:inherit;cursor:pointer}
+.els button.sel{background:var(--c);color:#000;font-weight:700}
+#fx{width:100%;height:230px;aspect-ratio:auto;background:radial-gradient(#16324a,#07101a)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.bar button,.bar label{padding:9px 14px;border-radius:10px;border:1px solid #547183;background:#20394b;color:#fff;cursor:pointer;font:inherit}
+@media(max-width:700px){.row{grid-template-columns:repeat(2,1fr)}.els{grid-template-columns:repeat(5,1fr)}}
+</style>
+<main>
+<h1>拍照道具怎麼生成</h1><small>① 拍照 → ② 取主色決定屬性 → ③ AI 畫成向量圖 → ④ 對戰時掉在地圖上，撿起後「使用」</small>
+<div class="bar"><button id="play">▶ 重播示範（藍色水瓶）</button><label>📷 用自己的照片試試（呼叫真的 AI）<input id="file" type="file" accept="image/*" hidden></label><small id="msg"></small></div>
+<div class="row">
+ <div class="step" id="s1"><b>① 拍照</b><canvas id="c1" width="200" height="200"></canvas><div class="tag" id="t1"></div></div>
+ <div class="step" id="s2"><b>② 主色 → 屬性</b><canvas id="c2" width="200" height="200"></canvas><div class="tag" id="t2"></div></div>
+ <div class="step" id="s3"><b>③ AI 畫圖（逐塊畫）</b><canvas id="c3" width="200" height="200"></canvas><div class="tag" id="t3"></div></div>
+ <div class="step" id="s4"><b>④ 掉在地圖上</b><canvas id="c4" width="200" height="200"></canvas><div class="tag" id="t4"></div></div>
+</div>
+<b>⑤ 使用屬性效果（點屬性看特效）</b>
+<div class="els" id="els"></div>
+<canvas id="fx" width="960" height="230"></canvas><div class="tag" id="ft"></div>
+</main>
+<script type="module">
+import { ELEMENT_INFO, colorToElement } from './game/propTypes.js';
+import { drawSketch } from './game/sketch.js';
+import { recognizeItem } from './game/photoAI.js';
+const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
+const SAMPLE = { label: '藍色水瓶', color: '#2f86f0', photo: null,
+  parts: [{ t: 'rect', x: 38, y: 32, w: 24, h: 63, r: 6, c: '#2f86f0' }, { t: 'rect', x: 43, y: 16, w: 14, h: 17, r: 2, c: '#222222' }, { t: 'rect', x: 40, y: 55, w: 20, h: 12, r: 2, c: '#ffffff' }, { t: 'ellipse', x: 44, y: 38, w: 6, h: 14, r: 0, c: '#8fc2ff' }] };
+let token = 0;
+async function demo(item) {
+  const my = ++token, on = n => $('s' + n).classList.add('on');
+  for (let i = 1; i <= 4; i++) { $('s' + i).classList.remove('on'); $('t' + i).textContent = ''; $('c' + i).getContext('2d').clearRect(0, 0, 200, 200); }
+  const el = colorToElement(item.color), info = ELEMENT_INFO[el];
+  // ① 照片（示範時用簡單色塊假裝一張照片）
+  on(1); const c1 = $('c1').getContext('2d');
+  if (item.photoImg) c1.drawImage(item.photoImg, 0, 0, 200, 200); else { c1.fillStyle = '#e9e6df'; c1.fillRect(0, 0, 200, 200); drawSketch(c1, item.parts, 200); }
+  $('t1').textContent = '玩家用手機拍下物品'; await sleep(1100); if (my !== token) return;
+  // ② 主色
+  on(2); const c2 = $('c2').getContext('2d'); c2.fillStyle = item.color; c2.fillRect(0, 0, 200, 200);
+  c2.fillStyle = '#000a'; c2.font = 'bold 54px system-ui'; c2.textAlign = 'center'; c2.fillText(el, 100, 118);
+  $('t2').innerHTML = `主色 <b style="color:${item.color}">${item.color}</b> → <b style="color:${info.color}">${el}屬性</b><br>${info.name}`; await sleep(1300); if (my !== token) return;
+  // ③ 逐塊畫
+  on(3); const c3 = $('c3').getContext('2d');
+  for (let n = 1; n <= item.parts.length; n++) { drawSketch(c3, item.parts.slice(0, n), 200); $('t3').textContent = `AI 畫第 ${n} / ${item.parts.length} 塊`; await sleep(550); if (my !== token) return; }
+  $('t3').textContent = `名稱：${item.label}`;
+  // ④ 掉落動畫
+  on(4); $('t4').innerHTML = `${item.label}（${el}）<br><small>光柱＋綠圈，走近按 G 撿起</small>`;
+  const c4 = $('c4').getContext('2d'), art = document.createElement('canvas'); art.width = art.height = 200; drawSketch(art.getContext('2d'), item.parts, 200);
+  const t0 = performance.now();
+  while (my === token) {
+    const t = (performance.now() - t0) / 1000, drop = Math.min(1, t / .7), y = 70 - (1 - drop) * 120 + Math.sin(t * 2.5) * 5 * drop;
+    c4.clearRect(0, 0, 200, 200);
+    const g = c4.createLinearGradient(0, 0, 0, 200); g.addColorStop(0, 'transparent'); g.addColorStop(1, info.color + '88'); c4.fillStyle = g; c4.fillRect(88, 0, 24, 170);   // 光柱
+    c4.strokeStyle = '#7dffb0'; c4.lineWidth = 3; c4.beginPath(); c4.ellipse(100, 165, 46 + Math.sin(t * 3) * 3, 12, 0, 0, 7); c4.stroke();
+    c4.save(); c4.translate(100, y + 40); c4.scale(Math.cos(t * 1.4) * .6 + .4 + .0, 1); c4.drawImage(art, -45, -45, 90, 90); c4.restore();
+    c4.fillStyle = '#fff'; c4.font = 'bold 14px system-ui'; c4.textAlign = 'center'; c4.fillText(`${item.label}（${el}）`, 100, 18);
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+/* ---- ⑤ 屬性特效（2D 示意；遊戲裡是 3D 的衝擊波＋火花） ---- */
+const fx = $('fx'), g = fx.getContext('2d'); let sel = null, t0 = 0, parts = [];
+const mkParts = (n, c, sp) => Array.from({ length: n }, () => { const a = Math.random() * 7, v = sp * (.3 + Math.random()); return { x: 480, y: 150, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, c }; });
+function pickEl(el) {
+  sel = el; t0 = performance.now(); const i = ELEMENT_INFO[el]; parts = mkParts(el === '光' ? 12 : 40, i.color, 260);
+  [...$('els').children].forEach(b => b.classList.toggle('sel', b.dataset.e === el)); $('ft').innerHTML = `<b style="color:${i.color}">${el}屬性 · ${i.name}</b>：${i.text}`;
+}
+for (const el of Object.keys(ELEMENT_INFO)) { const b = document.createElement('button'); b.dataset.e = el; b.textContent = el; b.style.setProperty('--c', ELEMENT_INFO[el].color); b.onclick = () => pickEl(el); $('els').append(b); }
+function loop(now) {
+  g.clearRect(0, 0, 960, 230); g.fillStyle = '#0006'; g.fillRect(0, 190, 960, 40);
+  const pl = (x, c, label) => { g.fillStyle = c; g.fillRect(x - 14, 110, 28, 80); g.beginPath(); g.arc(x, 98, 16, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = '12px system-ui'; g.textAlign = 'center'; g.fillText(label, x, 212); };
+  pl(300, '#4a6a9a', '你'); pl(660, '#9a4a4a', '敵人');
+  if (sel) {
+    const t = (now - t0) / 1000, i = ELEMENT_INFO[sel], c = i.color; g.globalCompositeOperation = 'lighter';
+    const ring = (x, r, a) => { g.strokeStyle = c; g.globalAlpha = a; g.lineWidth = 4; g.beginPath(); g.ellipse(x, 190, r, r * .3, 0, 0, 7); g.stroke(); g.globalAlpha = 1; };
+    if (t < 1.6) {
+      if (['金', '火', '木', '水', '通用'].includes(sel)) { ring(300, 30 + t * 120, 1 - t / 1.6); if (sel === '水') { g.globalAlpha = .35 * Math.min(1, 2.2 - t); g.fillStyle = c; g.beginPath(); g.arc(300, 140, 60, 0, 7); g.fill(); g.globalAlpha = 1; } if (sel === '火') { g.fillStyle = c; g.globalAlpha = .4 * (1 - t / 1.6); g.fillRect(250, 60, 100, 130); g.globalAlpha = 1; } }
+      if (sel === '土') ring(660, 30 + t * 100, 1 - t / 1.6);
+      if (sel === '雷' && t < .5) { g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); let x = 660, y = 0; g.moveTo(x, y); while (y < 190) { y += 25; x = 660 + (Math.random() - .5) * 40; g.lineTo(x, y); } g.stroke(); ring(660, 40 + t * 200, 1 - t * 2); }
+      if (sel === '光') for (const x of [660]) { g.fillStyle = '#fff6a0'; g.beginPath(); g.moveTo(x - 12, 50 + Math.sin(t * 8) * 4); g.lineTo(x + 12, 50 + Math.sin(t * 8) * 4); g.lineTo(x, 76 + Math.sin(t * 8) * 4); g.fill(); }
+    }
+    if (sel === '暗') { g.globalCompositeOperation = 'source-over'; g.fillStyle = `rgba(0,0,0,${Math.min(.88, t * 1.5) * (t < 5 ? 1 : 0)})`; g.fillRect(0, 0, 960, 230); g.fillStyle = '#fff'; g.font = '14px system-ui'; g.textAlign = 'center'; if (t < 5) g.fillText('（敵人的畫面變暗 5 秒）', 480, 30); }
+    g.globalCompositeOperation = 'lighter';
+    for (const p of parts) { p.x += p.vx / 60; p.y += p.vy / 60; p.vy += 4; g.globalAlpha = Math.max(0, 1 - t / 1.2); g.fillStyle = p.c; g.fillRect(p.x - 3, p.y - 3, 6, 6); }
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop); pickEl('雷');
+$('play').onclick = () => demo(SAMPLE);
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; $('msg').textContent = '辨識中…（約 10–30 秒）';
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode().catch(() => {});
+  const r = await recognizeItem(f);
+  if (!r.ok) { $('msg').textContent = r.reason || '失敗'; return; }
+  $('msg').textContent = r.parts ? 'AI 辨識完成' : 'AI 沒畫出圖（只有名稱）';
+  demo({ label: r.label, color: r.color, parts: r.parts || [{ t: 'rect', x: 25, y: 25, w: 50, h: 50, r: 8, c: r.color }, { t: 'ellipse', x: 35, y: 35, w: 20, h: 20, r: 0, c: '#ffffff55'.slice(0, 7) }], photoImg: img });
+};
+demo(SAMPLE);
+</script>
+</html>

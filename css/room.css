@@ -68,3 +68,19 @@
 .hud-flash.on{animation:hudflash .45s ease-out}
 @keyframes hudflash{from{opacity:1}to{opacity:0}}
 @media (max-width:600px){.ro-items{grid-template-columns:repeat(3,1fr);gap:6px}.item-card{min-height:110px}.hud-items .slot{width:52px;height:52px}}
+
+/* 原本的道具欄（Q/R/F 治療、護盾、加速）已移除：拍照道具現在是地上的隨機掉落 */
+.hud-items{display:none!important}
+
+/* 拍道具畫面：整頁塞進螢幕，不捲動 */
+.ro-panel.fit{width:min(760px,100%);max-height:calc(100dvh - 24px);overflow:hidden;gap:8px;padding:12px 16px}
+.ro-panel.fit h2{font-size:18px}
+.ro-panel.fit .ro-items{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr)}
+.ro-panel.fit .item-card{min-height:0;overflow:hidden;padding:6px}
+.ro-panel.fit .item-card .ic-art{width:auto;height:58%;max-height:120px;aspect-ratio:1;background:#0b1824;border-radius:10px}
+.ro-panel.fit .item-card .ic{font-size:34px}
+.ro-panel.fit .ro-players{display:none}
+@media (max-height:460px){.ro-panel.fit>p:not(.ro-wait){display:none}.ro-panel.fit .ro-head small{display:none}}
+
+/* 小地圖在左上角：觀戰提示往下移，避免重疊 */
+.hud-spec{top:172px}

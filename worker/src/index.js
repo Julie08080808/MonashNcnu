@@ -17,12 +17,13 @@ import { fallbackWeapon, lastResortWeapon, makeWeapon, colorToElement } from '..
 import { corsHeaders, isAllowedOrigin } from './cors.js';
 import { askAI, withTimeout } from './ai.js';
 import { sha256Hex, cacheKey, readCache, writeCache } from './cache.js';
+import { handlePropImage } from './propimage.js';
 
 // B2-01、B3-01：Base64 文字超過這個長度回 413
 const MAX_IMAGE_CHARS = { maze: 1_000_000, weapon: 512_000 };
 // B2-06、B3-05：問 AI 最多等多久；整支 API 最多多久
-const AI_TIMEOUT_MS = { maze: 20_000, weapon: 5_000 };
-const API_TIMEOUT_MS = { maze: 25_000, weapon: 6_000 };
+const AI_TIMEOUT_MS = { maze: 20_000, weapon: 12_000 };
+const API_TIMEOUT_MS = { maze: 25_000, weapon: 28_000 };
 
 export default {
   async fetch(request, env, ctx) {
@@ -33,6 +34,12 @@ export default {
     // 瀏覽器在真正送出 POST 前，會先用 OPTIONS 問「可以呼叫嗎？」
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: isAllowedOrigin(origin, env) ? 204 : 403, headers: cors });
+    }
+
+    if (pathname === '/api/propimage') {
+      if (request.method !== 'POST') return json({ error: 'method_not_allowed', hint: '請用 POST' }, 405, cors);
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'origin_not_allowed' }, 403, cors);
+      return handlePropImage(request, env, ctx, cors, readBody, json);
     }
 
     const aiOnly = { '/api/scene': 'scene', '/api/sketch': 'sketch' }[pathname];

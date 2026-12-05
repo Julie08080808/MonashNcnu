@@ -77,8 +77,11 @@ class PreviewStage {
     this.hero.update(Math.min(dt, 1 / 20), STILL);
     this.renderer.render(this.scene, this.camera);
   }
-  snapshot(id, w, h) {
-    this.show(id); this.hero.model.rotation.y = -.35; this.hero.update(1 / 60, STILL);
+  async snapshot(id, w, h) {
+    this.show(id);
+    await Promise.race([this.hero.glbReady, new Promise(r => setTimeout(r, 8000))]);   // 等外部模型載入，縮圖才不會拍到載入前的臨時小人
+    if (this.heroId !== id) return null;
+    for (let i = 0; i < 4; i++) this.hero.update(1 / 30, STILL); this.hero.model.rotation.y = -.35; this.hero.update(1 / 60, STILL);
     this.frame(w, h, 4.4, .95);
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
@@ -223,14 +226,16 @@ export class CharacterSelect {
     this.$('.cs-confirm').textContent = id === this.current ? `以 ${c.name} 出戰` : `確認選擇 ${c.name}`;
   }
 
-  _renderThumbs() {
+  async _renderThumbs() {
     const imgs = this.el.querySelectorAll('.cs-card img');
     if (!this.stage) return;
+    const stage = this.stage;
     for (const [i, c] of ROSTER.entries()) {
-      if (!thumbs.has(c.id)) { try { thumbs.set(c.id, this.stage.snapshot(c.id, 160, 180)); } catch (err) { console.warn('[select] thumbnail failed', c.id, err); } }
+      if (this.stage !== stage) return;   // 中途關掉了
+      if (!thumbs.has(c.id)) { try { for (let t = 0; t < 3 && !thumbs.has(c.id) && this.stage === stage; t++) { const url = await stage.snapshot(c.id, 160, 180); if (url) thumbs.set(c.id, url); } } catch (err) { console.warn('[select] thumbnail failed', c.id, err); } }
       if (thumbs.has(c.id)) imgs[i].src = thumbs.get(c.id);
     }
-    this.stage.heroId !== this.selected && this.stage.show(this.selected);
+    if (this.stage === stage) { this._fit(); stage.heroId !== this.selected && stage.show(this.selected); }
   }
 
   _fit() {

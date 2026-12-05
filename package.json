@@ -7,7 +7,9 @@
     "vendor": "node tools/vendor.js",
     "build:web": "node tools/build-web.js",
     "deploy:api": "wrangler deploy",
-    "deploy:web": "node tools/build-web.js https://glitch-street-api.jw0211910.workers.dev && wrangler deploy --config wrangler.web.toml"
+    "deploy:web": "node tools/build-web.js https://glitch-street-api.jw0211910.workers.dev && wrangler deploy --config wrangler.web.toml",
+    "build:game": "node tools/build-game.js",
+    "deploy:game": "node tools/build-game.js && wrangler deploy --config wrangler.game.toml"
   },
   "devDependencies": {
     "wrangler": "^4"

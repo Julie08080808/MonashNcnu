@@ -82,6 +82,19 @@ export function aiFailure(reason, message = reason) {
  * 回傳「已經檢查過格式」的答案。
  */
 export async function askAI(kind, body, env, timeoutMs) {
+  // 上游偶爾太忙（429 quota）、回壞格式、5xx：物品照片（weapon / sketch）自動重試，最多 2 次
+  const retries = kind === 'sketch' ? 2 : kind === 'weapon' ? 1 : 0;
+  for (let i = 0; ; i++) {
+    try { return await askAIOnce(kind, body, env, timeoutMs); }
+    catch (err) {
+      const r = err && err.reason;
+      if (i >= retries || !(r === 'quota' || r === 'invalid_format' || r === 'ai_network' || /^ai_http_5/.test(r || ''))) throw err;
+      await sleep(1000 * (i + 1));
+    }
+  }
+}
+
+async function askAIOnce(kind, body, env, timeoutMs) {
   const controller = new AbortController();
   const answer = await withTimeout(callModel(kind, body, env, controller.signal), timeoutMs, 'timeout', () => controller.abort());
   if (kind === 'scene') return checkSceneAnswer(answer);

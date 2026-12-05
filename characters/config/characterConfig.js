@@ -14,16 +14,21 @@ export const STAT_LABELS = { attack: '攻擊', defense: '防禦', speed: '速度
 // 寫實人形模特兒（Quaternius Universal Animation Library，CC0）。
 // true＝6 個角色都用這個身體；false＝回到原本程式拼出來的 Q 版小人（一秒切回）。
 const USE_MANNEQUIN = true;
+// KayKit Adventurers（CC0）：6 個有造型的角色（騎士、法師、遊俠、蠻族、盜賊、兜帽盜賊），動作來自同骨架的 Rig_Medium 動作檔。
+// true＝6 位英雄各用一個 KayKit 角色；false＝回到上面的寫實模特兒。
+const USE_KAYKIT = true;
+const KK = 'assets/models/kaykit/';
 const MANNEQUIN_GLB = 'assets/models/mannequin.glb';
 
 const BASE = {
   model: {
     builder: 'chibi',
     glb: USE_MANNEQUIN ? MANNEQUIN_GLB : null, // 載入成功就取代程式拼的小人；失敗會自動留著小人
-    scale: 1, height: 1.7, yawOffset: 0, handBone: USE_MANNEQUIN ? 'hand_r' : 'hand_R',
+    animGlbs: USE_KAYKIT ? [KK + 'Rig_Medium_General.glb', KK + 'Rig_Medium_MovementBasic.glb'] : [],   // 額外載入的動作檔（動作和角色骨架同名即可套用）
+    scale: 1, height: USE_KAYKIT ? 1.55 : 1.7, yawOffset: 0, handBone: USE_KAYKIT ? 'handslotr' : USE_MANNEQUIN ? 'hand_r' : 'hand_R',
     // 幫模特兒穿衣服（依部位上色）。設成 null 就用模型原本的橘色。
     hideWeapon: USE_MANNEQUIN,   // true＝手上不拿法杖、拳套、弓等（空手；之後會拿撿起來的物品）
-    outfit: USE_MANNEQUIN ? { skin: '#d9a982', top: '#2f4a6b', pants: '#2b2d33', shoes: '#15161a', joints: '#2b2d33' } : null,
+    outfit: USE_MANNEQUIN && !USE_KAYKIT ? { skin: '#d9a982', top: '#2f4a6b', pants: '#2b2d33', shoes: '#15161a', joints: '#2b2d33' } : null,
   },
   movement: {
     acceleration: 26, deceleration: 32, airControl: .55, turnSpeed: 13,
@@ -32,7 +37,10 @@ const BASE = {
   collision: { radius: .32, height: 1.6 },
   hp: 100,
   // 遊戲狀態 → 模型裡的動作名稱（模特兒的名稱見 preview-character.html）
-  animations: USE_MANNEQUIN ? {
+  animations: USE_KAYKIT ? {
+    IDLE: 'Idle_A', WALK: 'Walking_A', RUN: 'Running_A', JUMP: 'Jump_Start', FALL: 'Jump_Idle',
+    ATTACK: 'Throw', SKILL: 'Use_Item', HIT: 'Hit_A', DEATH: 'Death_A',   // 免費包沒有近戰動作，攻擊用「揮臂丟擲」
+  } : USE_MANNEQUIN ? {
     IDLE: 'Idle_Loop', WALK: 'Walk_Loop', RUN: 'Jog_Fwd_Loop', JUMP: 'Jump_Start', FALL: 'Jump_Loop',
     ATTACK: 'Punch_Jab', SKILL: 'Spell_Simple_Shoot', HIT: 'Hit_Chest', DEATH: 'Death01',
   } : {
@@ -170,6 +178,9 @@ export const ROSTER = [
     },
   },
 ];
+
+// 每位英雄對應的 KayKit 角色
+if (USE_KAYKIT) { const KK_OF = { aero: 'Rogue', glacia: 'Knight', volt: 'Ranger', pyra: 'Barbarian', sylva: 'Mage', noctis: 'Rogue_Hooded' }; for (const h of ROSTER) h.model = { ...(h.model || {}), glb: KK + KK_OF[h.id] + '.glb' }; }
 
 export const CHARACTERS = Object.fromEntries(ROSTER.map(c => [c.id, c]));
 const ALIASES = { wind_hero: 'aero' };

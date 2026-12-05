@@ -11,6 +11,9 @@ import { applyOutfit } from './Outfit.js';
 let gltfLoader;
 const getLoader = () => (gltfLoader ||= import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader()));
 
+const animCache = new Map();   // 動作檔網址 → 動作清單（6 個角色共用同一份，只下載、解析一次）
+const loadClips = (loader, url) => { if (!animCache.has(url)) animCache.set(url, loader.loadAsync(url).then(g => g.animations).catch(err => { animCache.delete(url); throw err; })); return animCache.get(url); };
+
 function disposeTree(obj) {
   obj.traverse(o => {
     if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
@@ -36,7 +39,7 @@ export class BaseCharacter {
   init() {
     try { this._install(this.buildProcedural(), 'procedural'); }
     catch (err) { console.error('[character] procedural build failed', err); this._install(this._emergencyModel(), 'emergency'); }
-    if (this.config.model.glb) this.loadGLB(this.config.model.glb);
+    this.glbReady = this.config.model.glb ? this.loadGLB(this.config.model.glb) : Promise.resolve(false);   // 外部模型載入完成（失敗也會 resolve）
     return this;
   }
 
@@ -76,8 +79,12 @@ export class BaseCharacter {
       const holder = new THREE.Group(); holder.add(scene); scene.scale.setScalar(s);
       const b2 = new THREE.Box3().setFromObject(holder); scene.position.y -= b2.min.y;
       const hand = scene.getObjectByName(this.config.model.handBone) || null;
-      if (!gltf.animations.length) throw Error('GLB has no animation clips');
-      const driver = new ClipDriver(scene, gltf.animations, this.config.animations, this.config.crossfade);
+      let clips = gltf.animations;
+      for (const extra of this.config.model.animGlbs || []) {   // 角色檔本身沒有動作時，從同骨架的動作檔借用
+        try { clips = clips.concat(await loadClips(loader, extra)); } catch (err) { console.warn('[character] 動作檔載入失敗', extra, err); }
+      }
+      if (!clips.length) throw Error('GLB has no animation clips');
+      const driver = new ClipDriver(scene, clips, this.config.animations, this.config.crossfade);
       this._install({ object: holder, driver, sockets: { handR: hand }, dispose: () => { driver.dispose(); disposeTree(holder); } }, 'glb');
       if (!hand && this.weapon) this.weapon.unmount?.() ?? this.weapon.object.removeFromParent();
       this.onEvent({ type: 'characterLoad', phase: 'ready', progress: 1, url });

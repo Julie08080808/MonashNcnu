@@ -7,7 +7,8 @@ import { CharacterSelect } from '../ui/CharacterSelect.js';
 import { LocalClient, newRoomCode } from '../net/NetClient.js';
 import { LocalServer } from '../net/LocalServer.js';
 import { spawnSlots } from './rules.js';
-import { analyzeScenePhoto, analyzeItemPhoto } from './recognition.js';
+import { analyzeScenePhoto } from './recognition.js';
+import { recognizeItem } from './photoAI.js';
 
 const ELEMENTS = ['metal', 'wood', 'water', 'fire', 'earth'];
 
@@ -29,8 +30,8 @@ export class GameSession {
   _heroDefault() { return CHARACTERS[this.preferredHero] ? this.preferredHero : (localStorage.getItem('ga-hero') || 'aero'); }
 
   /* ------------------------------------------------------------ joining */
-  async host(name, { bots = 0, code = newRoomCode() } = {}) {
-    this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable });
+  async host(name, { bots = 0, code = newRoomCode(), template, seed } = {}) {
+    this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable, template, seed });
     await this._connect(code, name);
     for (let i = 0; i < bots; i++) this.net.send('addBot');
     return code;
@@ -48,7 +49,7 @@ export class GameSession {
     const on = (t, fn) => net.on(t, fn.bind(this));
     on('room', this._onRoom); on('scene', this._onScene); on('matchStart', this._onMatchStart);
     on('state', this._onState); on('fx', this._onFx); on('hit', this._onHit); on('status', this._onStatus);
-    on('eliminated', this._onEliminated); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
+    on('eliminated', this._onEliminated); on('respawn', this._onRespawn); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
     on('matchEnd', this._onMatchEnd); on('reject', d => this.ui.toast(d.reason));
     try { const w = await net.join(name); this.me = w.id; }
     catch (err) { net.close(); this.net = null; this.server?.close(); this.server = null; throw err; }
@@ -60,7 +61,7 @@ export class GameSession {
   leave() { if (this.onLeave) return this.onLeave(); this.dispose(); location.reload(); }
   dispose() {
     this.disposed = true; this.active = false;
-    clearInterval(this._sendTimer);
+    clearInterval(this._sendTimer); clearInterval(this._respT);
     this.net?.close(); this.server?.close(); this.net = this.server = null;
     this.picker.dispose();
   }
@@ -74,8 +75,8 @@ export class GameSession {
   }
   useTemplateScene(name) { this.send('scenePhoto', { spec: structuredClone(DEFAULT_TEMPLATES[name] || DEFAULT_TEMPLATES.night_market), colors: [] }); }
   async submitItemPhoto(file) {
-    const r = await analyzeItemPhoto(file);
-    if (r.ok) this.send('itemPhoto', { colors: r.colors, features: r.features });
+    const r = await recognizeItem(file); // 你原本的拍照 AI（/api/weapon）：認出物品名稱＋顏色
+    if (r.ok) this.send('itemPhoto', { photo: { label: r.label, color: r.color, element: r.element, parts: r.parts, img: r.image } });
     return r;
   }
   randomItem() {
@@ -176,18 +177,35 @@ export class GameSession {
     this.ui.hud.toast(d.kind === 'slow' ? `被減速 ${(d.ms / 1000).toFixed(1)} 秒` : `加速 ${(d.ms / 1000).toFixed(0)} 秒`);
   }
   _onEliminated(d) {
-    this.aliveIds.delete(d.id);
+    const perm = !d.respawnMs;
+    if (perm) this.aliveIds.delete(d.id);
     this.ui.hud.setAlive(this.aliveIds.size, this.total);
     const who = this.names.get(d.id) || d.id, by = d.by ? (this.names.get(d.by) || d.by) : null;
-    this.ui.hud.feed(d.reason === 'disconnected' ? `${who} 斷線，判定淘汰` : d.reason === 'left' ? `${who} 離開了` : by ? `${by} 擊倒了 ${who}` : `${who} 被淘汰`);
+    this.ui.hud.feed(d.reason === 'disconnected' ? `${who} 斷線，判定淘汰` : d.reason === 'left' ? `${who} 離開了` : by ? `${by} 擊倒了 ${who}` : `${who} 倒下了`);
     if (d.id === this.me) {
       this.alive = false; this.engine.inputs.setEnabled(false);
-      this.ui.hud.center(`你被淘汰了 · 存活 ${fmt(d.at)}\n觀戰中…`, 3500);
+      if (perm) this.ui.hud.center(`你被淘汰了 · 存活 ${fmt(d.at)}
+觀戰中…`, 3500); else this._deathCountdown(d.respawnMs);
     }
-    if (!this.alive && (d.id === this.me || d.id === this.engine.spectateId)) {
+    if (perm && !this.alive && (d.id === this.me || d.id === this.engine.spectateId)) {
       const next = [...this.aliveIds][0]; this.engine.spectate(next || null);
       if (next) this.ui.hud.setSpectate(this.names.get(next));
     }
+  }
+  _deathCountdown(ms) {
+    clearInterval(this._respT); let left = Math.ceil(ms / 1000);
+    const show = () => this.ui.hud.center(`你被擊倒了
+${left} 秒後復活`, 1100);
+    show(); this._respT = setInterval(() => { left--; if (left <= 0) clearInterval(this._respT); else show(); }, 1000);
+  }
+  _onRespawn(d) {
+    this.aliveIds.add(d.id); this.ui.hud.setAlive(this.aliveIds.size, this.total);
+    const E = this.engine; E.teleport(d.id, d.pos);
+    const pl = E.players.get(d.id); if (pl) E.setHP(pl, d.hp);
+    if (d.id === this.me) {
+      clearInterval(this._respT); this.alive = true; E.inputs.setEnabled(true); E.spectate(null);
+      this.ui.hud.setHp(d.hp); this.ui.hud.center('復活！', 1400);
+    } else this.ui.hud.feed(`${this.names.get(d.id) || d.id} 復活了`);
   }
   _onSealed(d) {
     const by = this.names.get(d.from), t = this.names.get(d.target);

@@ -37,8 +37,10 @@ export function calculateDamage(base, attack, defense) {
 }
 
 export const QUALITY = {
-  high: { pixelRatio: 2, shadow: 2048, bloom: true, lights: 10, label: '高畫質' },
+  high: { pixelRatio: 2, shadow: 4096, bloom: true, lights: 12, label: '高畫質' },
   low: { pixelRatio: 1, shadow: 1024, bloom: false, lights: 5, label: '省電模式' },
+  mobile: { pixelRatio: 1.5, shadow: 1024, bloom: false, lights: 4, label: '手機畫質', fx: .6 },
+  potato: { pixelRatio: .75, shadow: 0, bloom: false, lights: 2, label: '極省（自動）', fx: .3 },
 };
 export function detectQuality() {
   const coarse = matchMedia?.('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 820;
@@ -143,10 +145,11 @@ export class MazeEngine {
   /* ---------------------------------------------------------------- quality / sizing */
   setQuality(q = 'auto') {
     this.autoQuality = q === 'auto';
-    const name = q === 'auto' ? detectQuality() : (QUALITY[q] ? q : 'high');
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const name = q === 'auto' ? (coarse ? 'mobile' : detectQuality()) : (QUALITY[q] ? q : 'high');
     this.quality = name; const Q = QUALITY[name];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pixelRatio));
-    if (this.moon) { this.moon.shadow.mapSize.set(Q.shadow, Q.shadow); this.moon.shadow.map?.dispose(); this.moon.shadow.map = null; }
+    if (this.moon) { this.moon.castShadow = Q.shadow > 0; if (Q.shadow) this.moon.shadow.mapSize.set(Q.shadow, Q.shadow); this.moon.shadow.map?.dispose(); this.moon.shadow.map = null; }
     this.post?.dispose(); this.post = null;
     if (Q.bloom) this.post = new PostFX(this.renderer, this.scene, this.camera, this.theme.bloom);
     for (const l of this.pool) l.removeFromParent();
@@ -198,7 +201,7 @@ export class MazeEngine {
     this.anchors = res.lights; this.anims = res.anims; this.occluders = res.occluders;
     this.collision = new WorldCollision(world, buildCollision(world));
     // 第三人稱：高牆會擋住鏡頭時，鏡頭往主角靠近（不再把建築變透明）
-    if (this.cameraCtl.blockers) this.cameraCtl.blockers = (world.objects || []).filter(o => o.solid && (o.size?.[1] || 0) >= 2.5).map(o => { const w = o.size[0] || 0, d = o.size[2] || 0; return { id: o.id, r: [o.position[0] - w / 2, o.position[2] - d / 2, o.position[0] + w / 2, o.position[2] + d / 2] }; });
+    if (this.cameraCtl.blockers) this.cameraCtl.blockers = (world.objects || []).filter(o => o.type === 'building' && o.solid).map(o => { const w = o.size[0] || 0, d = o.size[2] || 0; return { id: o.id, r: [o.position[0] - w / 2, o.position[2] - d / 2, o.position[0] + w / 2, o.position[2] + d / 2] }; });
     this.lastShop = 0; this.currentRegion = null; this.lightTimer = 0;
     for (const l of this.pool) { l.intensity = 0; l.userData.anchor = null; l.userData.target = 0; }
     this.stats = { buildMs: Math.round(performance.now() - t0), objects: world.objects.length, anchors: this.anchors.length, occluders: this.occluders.length, meshes: 0 };
@@ -366,6 +369,23 @@ export class MazeEngine {
     this.scene.add(mesh); this.effects.push({ mesh, end: now + dur, dur, op, grow, follow, light });
     return mesh;
   }
+  /** 重一點的打擊特效：火花四濺、地面衝擊波、拖尾刀光、閃光、鏡頭震動 */
+  _burst(color, pos, dir, { count = 22, speed = 7, spread = 1, life = 520, size = .09 } = {}) {
+    this._sparkGeo ||= new THREE.OctahedronGeometry(1, 0); this._sparkGeo.userData.shared = true;
+    count = Math.max(4, Math.round(count * (QUALITY[this.quality]?.fx ?? 1)));
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(this._sparkGeo, this._glowMat(color, .95)); m.scale.setScalar(size * (.6 + Math.random() * 1.2));
+      m.position.copy(pos);
+      const a = (Math.random() - .5) * Math.PI * spread, v = new THREE.Vector3(Math.cos(a) * dir.x - Math.sin(a) * dir.z, 0, Math.sin(a) * dir.x + Math.cos(a) * dir.z).multiplyScalar(speed * (.4 + Math.random()));
+      v.y = 1.5 + Math.random() * 4;
+      const fx = this._fx(m, life * (.6 + Math.random() * .6), { op: .95 }); this.effects[this.effects.length - 1].vel = v;
+    }
+  }
+  _shockwave(color, pos, r = 3, dur = 420) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(.35, .5, 40), this._glowMat(color, .85)); m.rotation.x = -Math.PI / 2; m.position.copy(pos); m.position.y = .12;
+    this._fx(m, dur, { op: .85, grow: r * 2.2 });
+  }
+  _shake(power = .25) { this.shakePower = Math.max(this.shakePower || 0, power); }
   _flash(color, pos, intensity = 12, dur = 220) { const l = new THREE.PointLight(color, intensity, 6, 2); l.position.copy(pos); this._fx(l, dur, { light: intensity }); }
   _glowMat(color, op = .5) { return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.8), transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }); }
   /** Damage every living enemy for which test(e, delta, dist) is true (line of sight checked). */
@@ -440,7 +460,13 @@ export class MazeEngine {
       this._fx(m, 380, { op: .5 });
       hits = visual ? [] : this._hitEnemies(p, origin, (e, d, dist) => dist <= range && dist > .001 && d.clone().normalize().dot(dir) >= Math.cos(angle * Math.PI / 360), damage, element);
     }
-    this._flash(color, origin.clone().add(new THREE.Vector3(0, 1, 0)).addScaledVector(dir, 1.2));
+    this._flash(color, origin.clone().add(new THREE.Vector3(0, 1, 0)).addScaledVector(dir, 1.2), 22, 280);
+    const tip = origin.clone().addScaledVector(dir, Math.min(range, 4)); tip.y = .9;
+    this._burst(color, origin.clone().addScaledVector(dir, 1).setY(1), dir, { count: 26, speed: 8, spread: shapeKind === 'line' ? .35 : 1.4 });
+    this._shockwave(color, tip, 1.6);
+    this._shockwave(color, origin, 1.1, 300);
+    for (const h of hits || []) { const t = this.players.get(h.id)?.mesh?.position; if (t) { this._burst(0xffffff, t.clone().setY(1.1), dir, { count: 18, speed: 6, spread: 6, size: .08 }); this._shockwave(color, t, 1.8, 360); this._flash(0xffffff, t.clone().setY(1.2), 30, 160); } }
+    if (!opts.visualOnly || opts.actor === this.localId) this._shake(hits?.length ? .55 : .3);
     if (!visual) this.onEvent({ type: 'attack', element: opts.element || null, name: opts.element ? null : na.name, hits, origin: origin.toArray(), direction: dir.toArray() });
     return true;
   }
@@ -691,21 +717,25 @@ export class MazeEngine {
     for (const e of this.effects) {
       const k = Math.max(0, (e.end - now) / e.dur);
       if (e.follow) e.mesh.position.set(e.follow.mesh.position.x, e.follow.mesh.position.y, e.follow.mesh.position.z);
+      if (e.vel) { e.mesh.position.addScaledVector(e.vel, dt); e.vel.y -= (e.grav ?? 9) * dt; e.vel.multiplyScalar(1 - Math.min(1, dt * 1.5)); }
       if (e.light) e.mesh.intensity = e.light * k;
       else { e.mesh.material.opacity = (e.follow ? Math.min(1, k * 6) : k) * e.op; if (e.grow) e.mesh.scale.setScalar(1 + (1 - k) * e.grow); }
     }
-    this.effects = this.effects.filter(e => { if (now >= e.end) { e.mesh.removeFromParent(); e.mesh.geometry?.dispose(); e.mesh.material?.dispose?.(); e.mesh.dispose?.(); return false; } return true; });
+    this.effects = this.effects.filter(e => { if (now >= e.end) { e.mesh.removeFromParent(); if (!e.mesh.geometry?.userData.shared) e.mesh.geometry?.dispose(); e.mesh.material?.dispose?.(); e.mesh.dispose?.(); return false; } return true; });
     for (const pl of this.players.values()) {
       pl.barRoot.quaternion.copy(this.camera.quaternion);
       if (pl.hit && !pl.hero) { const k = Math.max(0, 1 - (now - pl.hit) / 250); pl.model.scale.setScalar(1 + k * .15); if (!k) pl.hit = 0; }
     }
+    let shook = 0;
+    if (this.shakePower > .01) { shook = this.shakePower; this.camera.position.x += (Math.random() - .5) * shook * .35; this.camera.position.y += (Math.random() - .5) * shook * .35; this.shakePower *= Math.max(0, 1 - dt * 9); }
     if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.camera);
     this._watchPerf(dt);
   }
   _watchPerf(dt) {
-    if (!this.autoQuality || this.quality !== 'high') return;
+    const NEXT = { high: 'low', mobile: 'low', low: 'potato' };   // 太卡就一階一階自動降畫質
+    if (!this.autoQuality || !NEXT[this.quality]) return;
     const s = this.frameStats; s.t += dt; s.n++;
-    if (s.t > 3) { if (s.t / s.n > 1 / 28) s.slow++; else s.slow = 0; s.t = s.n = 0; if (s.slow >= 2) { s.slow = 0; this.setQuality('low'); this.autoQuality = true; this.quality = 'low'; } }
+    if (s.t > 3) { if (s.t / s.n > 1 / 28) s.slow++; else s.slow = 0; s.t = s.n = 0; if (s.slow >= 2) { s.slow = 0; const next = NEXT[this.quality]; this.setQuality(next); this.autoQuality = true; this.quality = next; } }
   }
 
   destroy() {

@@ -2,10 +2,14 @@
 // 只負責顯示和收集操作，邏輯在 game/GameSession.js。
 import { CHARACTERS } from '../characters/config/characterConfig.js';
 import { PHASE_LABELS } from '../net/protocol.js';
+import { drawSketch } from '../game/sketch.js';
+import { ELEMENT_INFO, colorToElement } from '../game/propTypes.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = ms => { const s = Math.max(0, Math.ceil((ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const heroTag = id => { const c = CHARACTERS[id]; return c ? `<span class="hero-tag" style="--c:${c.color}">${esc(c.name)}</span>` : '<span class="hero-tag muted">未選</span>'; };
+const KEY_ICON = [[/水壺|水瓶|瓶|bottle/i, '🍼'], [/杯|cup|mug/i, '☕'], [/植|花|草|plant/i, '🪴'], [/石|rock/i, '🪨'], [/書|book/i, '📕'], [/鍵盤|keyboard/i, '⌨️'], [/手機|phone/i, '📱'], [/包|bag/i, '🎒'], [/鞋|shoe/i, '👟'], [/椅|chair/i, '🪑']];
+const itemIcon = it => { const t = `${it.name || ''}`; for (const [re, ic] of KEY_ICON) if (re.test(t)) return ic; return '📦'; };
 const SCENE_LABEL = { night_market: '霓虹夜市', city: '霓虹都市', park: '幻光公園' };
 
 export class RoomUI {
@@ -85,11 +89,14 @@ export class RoomUI {
       case 'heroSelect':
         body = '<p class="ro-wait">已選好角色 ✓ 等待其他玩家…</p>' + list(p => heroTag(p.heroId));
         break;
-      case 'itemPhoto': {
+      case 'itemPhoto': if (!s.isHost) {   // 只有房主拍道具，其他人等
+        body = `<p class="ro-wait">房主正在拍道具（最多 ${s.rules.maxItems} 個），拍好就開始對戰…</p>` + list(p => `${heroTag(p.heroId)} <span class="muted">${p.id === r.hostId ? p.items.length + ' 道具' : ''}</span>`);
+        break;
+      } else {
         const items = me?.items || [], max = s.rules.maxItems;
-        body = `<p>拍攝最多 <b>${max}</b> 個道具。系統會依照顏色與特徵找到對應道具。</p>
+        body = `<p>拍攝最多 <b>${max}</b> 個物品（AI 會認出是什麼）。AI 會看<b>照片的主色</b>決定屬性（黃金／綠木／藍水／紅火／棕土／紫雷／白光／黑暗）。對戰開始後，拍的東西會<b>隨機掉在地圖上</b>，撿起來可以<b>使用屬性效果</b>、揮擊或丟出去。</p>
           <div class="ro-items">${[...Array(max)].map((_, i) => items[i]
-            ? `<div class="item-card"><span class="ic">${esc(items[i].icon || '◆')}</span><b>${esc(items[i].name)}</b><small>${esc(items[i].desc || '')}</small>${items[i].source?.colors?.length ? `<small class="muted">辨識：${esc(items[i].source.colors.join('、'))}</small>` : ''}${me.ready ? '' : `<button class="x" data-rm="${i}" title="移除">✕</button>`}</div>`
+            ? `<div class="item-card">${items[i].photo?.img ? `<img class="ic-art" src="${items[i].photo.img}" alt="">` : items[i].photo?.parts?.length ? `<canvas class="ic-art" width="120" height="120" data-art="${i}"></canvas>` : `<span class="ic">${itemIcon(items[i])}</span>`}<b>${esc(items[i].name)}</b>${(() => { const el = colorToElement(items[i].photo?.color), inf = ELEMENT_INFO[el]; return inf ? `<small style="color:${inf.color}">${el}屬性 · ${esc(inf.name)}</small><small>${esc(inf.text)}</small>` : ''; })()}${me.ready ? '' : `<button class="x" data-rm="${i}" title="移除">✕</button>`}</div>`
             : `<label class="item-card empty ${me?.ready ? 'disabled' : ''}">＋<small>拍道具 ${i + 1}</small>${me?.ready ? '' : '<input type="file" accept="image/*" data-a="item">'}</label>`).join('')}</div>
           <div class="ro-actions">${me?.ready ? '<button data-a="unready">取消準備</button>' : `<button class="mini" data-a="randomItem" ${items.length >= max ? 'disabled' : ''}>隨機道具（測試）</button><button class="primary" data-a="ready">準備好了</button>`}</div>`
           + list(p => `${heroTag(p.heroId)} <span class="muted">${p.items.length} 道具</span> ${p.ready ? '<b class="ok">準備</b>' : '<span class="muted">未準備</span>'}`);
@@ -100,16 +107,18 @@ export class RoomUI {
         break;
       case 'result': {
         const res = s.result;
-        const reason = { lastStanding: '最後存活者勝出', timeUp: '時間到，依剩餘血量排名', allOut: '全員淘汰，存活最久者勝出' }[res?.reason] || '';
+        const reason = { lastStanding: '其他人都離開了', timeUp: '時間到，依擊倒數排名', allOut: '全員離開' }[res?.reason] || '';
         body = !res ? '<p class="ro-wait">結算中…</p>' : `
           <p class="ro-winner">🏆 ${esc(res.ranking[0]?.name)} 獲勝 <small>${reason}</small></p>
-          <table class="ro-rank"><tr><th>#</th><th>玩家</th><th>角色</th><th>存活</th><th>擊倒</th><th>傷害</th></tr>
-          ${res.ranking.map(p => `<tr class="${p.id === s.me ? 'me' : ''}"><td>${p.rank}</td><td>${esc(p.name)}</td><td>${heroTag(p.heroId)}</td><td>${p.alive ? `存活 ${p.hp}HP` : fmt(p.survivedMs)}</td><td>${p.kills}</td><td>${p.damageDealt}</td></tr>`).join('')}</table>`;
+          <table class="ro-rank"><tr><th>#</th><th>玩家</th><th>角色</th><th>擊倒</th><th>死亡</th><th>傷害</th></tr>
+          ${res.ranking.map(p => `<tr class="${p.id === s.me ? 'me' : ''}"><td>${p.rank}</td><td>${esc(p.name)}</td><td>${heroTag(p.heroId)}</td><td>${p.kills}</td><td>${p.deaths ?? 0}</td><td>${p.damageDealt}</td></tr>`).join('')}</table>`;
         body += `<div class="ro-actions">${s.isHost ? '<button class="primary" data-a="again">再來一局</button>' : '<span class="muted">等待房主開新局…</span>'}<button data-a="leave">離開</button></div>`;
         break;
       }
     }
     const el = this._show(head + body, r.phase === 'result' || r.phase === 'itemPhoto');
+    el.firstElementChild.classList.toggle('fit', r.phase === 'itemPhoto');
+    el.querySelectorAll('canvas[data-art]').forEach(c => { try { drawSketch(c.getContext('2d'), (me?.items || [])[+c.dataset.art]?.photo?.parts, 120); } catch {} });
     el.onclick = e => {
       const a = e.target.closest('[data-a]')?.dataset.a, tpl = e.target.closest('[data-tpl]')?.dataset.tpl, rm = e.target.closest('[data-rm]')?.dataset.rm;
       if (tpl) s.useTemplateScene(tpl);
@@ -123,17 +132,18 @@ export class RoomUI {
     };
     // file inputs keep their own handler: a re-render while the picker dialog is open detaches them
     const onFile = async e => {
-      const f = e.target.files?.[0]; if (!f) return;
+      const input = e.target, kind = input.dataset.a, f = input.files?.[0]; if (!f) return;
       const box = this.el.querySelector('.ro-preview');
-      if (e.target.dataset.a === 'scene') {
+      if (kind === 'scene') {
         if (box) box.innerHTML = '<small>分析中…</small>';
         const res = await s.submitScenePhoto(f);
         if (!res.ok && box) box.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""><p class="ro-error">${esc(res.reason)}</p>`;
-      } else if (e.target.dataset.a === 'item') {
+      } else if (kind === 'item') {
+        this.toast('辨識中…（AI 在畫你拍的東西，最多約 30 秒）');
         const res = await s.submitItemPhoto(f);
-        if (!res.ok) this.toast('辨識不到顏色，請重拍');
+        if (!res.ok) this.toast(res.reason || '辨識不到，請重拍');
       }
-      e.target.value = '';
+      input.value = '';
     };
     el.querySelectorAll('input[type=file]').forEach(i => i.onchange = onFile);
   }

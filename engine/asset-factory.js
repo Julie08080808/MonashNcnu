@@ -1,5 +1,6 @@
 // Glitch Arena v3 — modular stylized props. Each prop is assembled from many beveled parts,
 // carries its own light anchors / glow decals / contact shadow, and is batched later.
+import { DESTRUCTIBLE } from '../game/buildingRules.js';
 import * as THREE from 'three';
 import { G, M, put, B, Bx, C, rod, decalGlow, blobShadow, addLight, neonPlane, boxSignPlane, menuTex, vendingTex, posterTex, makeRng, hashStr, shade } from './materials.js';
 import { createBuilding, acUnit, plantPot, BUILDING_PRESETS } from './building-factory.js';
@@ -457,16 +458,16 @@ function gazebo(g, o) {
   const accent = o.accentColor || '#7dffc3', warm = o.lightColor || '#ffcf7a';
   g.userData.batch = 'self'; g.userData.occluder = true; g.userData.kind = 'gazebo';
   blobShadow(g, 5, 5, 0, 0, .4);
-  B(g, 4.4, .3, 4.4, M.tex('stone', '#a8a296', .8), 0, 0, 0, .06);
-  Bx(g, 4.0, .02, 4.0, M.tex('wood', '#b07a4a', .6), 0, .3, 0);
-  for (const x of [-1.85, 1.85]) for (const z of [-1.85, 1.85]) { C(g, .13, 2.7, M.std('#b8322e', .5), x, .3, z, 10); B(g, .36, .2, .36, M.tex('stone', '#8a857c'), x, .3, z, .03); }
+  B(g, 4.4, .05, 4.4, M.tex('stone', '#a8a296', .8), 0, 0, 0, .02);   // 貼地的石板（不墊高：人走上去不會陷進去）
+  Bx(g, 4.0, .02, 4.0, M.tex('wood', '#b07a4a', .6), 0, .055, 0);
+  for (const x of [-1.85, 1.85]) for (const z of [-1.85, 1.85]) { C(g, .13, 2.95, M.std('#b8322e', .5), x, .05, z, 10); B(g, .36, .2, .36, M.tex('stone', '#8a857c'), x, .05, z, .03); }
   for (const s of [-1, 1]) { Bx(g, 3.9, .18, .16, M.std('#8a2522', .5), 0, 2.8, s * 1.85); Bx(g, .16, .18, 3.9, M.std('#8a2522', .5), s * 1.85, 2.8, 0); }
   put(g, G.cone(3.5, 1.4, 4), M.std('#2f6a62', .6), 0, 3.66, 0, 0, PI / 4);
   put(g, G.cone(3.55, .12, 4), M.std('#e0c070', .4, .5), 0, 2.98, 0, 0, PI / 4);
   C(g, .1, .4, M.std('#e0c070', .3, .6), 0, 4.3, 0, 8); put(g, G.sph(.16, 10, 8), M.std('#e0c070', .3, .6), 0, 4.75, 0);
   for (const x of [-1.85, 1.85]) for (const z of [-1.85, 1.85]) { put(g, G.sph(.2, 12, 8), M.neon('#ff4a3a', 1.4), x * .9, 2.35, z * .9, 0, 0, 0, 1, 1.25, 1); rod(g, [x * .9, 2.8, z * .9], [x * .9, 2.6, z * .9], .01, M.std('#222')); }
-  for (const s of [-1, 1]) { Bx(g, 2.4, .08, .45, M.tex('wood', '#9a6a40', .6), 0, .75, s * 1.5); Bx(g, .1, .45, .4, M.std('#6b3f22'), -1, .3, s * 1.5); Bx(g, .1, .45, .4, M.std('#6b3f22'), 1, .3, s * 1.5); }
-  put(g, G.ring(1.2, 1.3, 40), M.neon(accent, 2), 0, .33, 0, -PI / 2);
+  for (const s of [-1, 1]) { Bx(g, 2.4, .08, .45, M.tex('wood', '#9a6a40', .6), 0, .75, s * 1.5); Bx(g, .1, .7, .4, M.std('#6b3f22'), -1, .05, s * 1.5); Bx(g, .1, .7, .4, M.std('#6b3f22'), 1, .05, s * 1.5); }
+  put(g, G.ring(1.2, 1.3, 40), M.neon(accent, 2), 0, .075, 0, -PI / 2);
   addLight(g, 0, 2.2, 0, warm, 1.4, 8);
   decalGlow(g, warm, 3.2, 0, 0, .4);
 }
@@ -523,6 +524,8 @@ export function createAsset(o = {}) {
     crateStack(g, o, makeRng(1));
   }
   g.userData.id = o.id;
+  // 可以被打壞的東西要各自獨立繪製，才能單獨壓扁倒下（見 systems/BuildingSystem.js）
+  if (o.type in DESTRUCTIBLE && g.userData.batch !== 'self' && g.userData.batch !== 'none') g.userData.batch = 'self';
   if (o.position) g.position.set(...o.position);
   g.rotation.y = o.rotation || 0;
   return g;
