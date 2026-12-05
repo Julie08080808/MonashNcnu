@@ -22,4 +22,10 @@ export function cooldownRemaining(now = Date.now()) {
   return left > 0 ? Math.min(left, COOLDOWN_MS) : 0;
 }
 
+/** 清除冷卻（開發頁測試用） */
+export function resetCooldown() {
+  memoryUntil = 0;
+  try { localStorage.removeItem(KEY); } catch { /* 沒關係 */ }
+}
+
 let memoryUntil = 0;

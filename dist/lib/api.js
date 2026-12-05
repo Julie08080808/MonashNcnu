@@ -7,7 +7,7 @@ import { cooldownRemaining, startCooldown } from './cooldown.js';
 import { API_BASE } from '../config.js';
 
 // B4-07：等太久就放棄
-export const TIMEOUT_MS = { maze: 28_000, weapon: 7_000 };
+export const TIMEOUT_MS = { maze: 28_000, weapon: 7_000, scene: 70_000, sketch: 32_000 };
 export const RETRY_MESSAGE = '請重試';
 
 // Worker 的網址，優先順序：
@@ -53,6 +53,32 @@ export async function requestMaze(payload, options = {}) {
     const e = new Error(RETRY_MESSAGE);
     e.reason = err.reason || 'client_error';
     throw e;
+  }
+}
+
+/**
+ * 送照片，拿房間的場景描述（/api/scene，給 3D 房間用）。AI 要 20～40 秒。
+ * 失敗丟出錯誤，err.message = 「請重試」、err.reason = 原因。
+ */
+export async function requestScene(payload, options = {}) {
+  try {
+    return await postJson('/api/scene', payload, options.timeoutMs ?? TIMEOUT_MS.scene, options.simulate);
+  } catch (err) {
+    const e = new Error(RETRY_MESSAGE);
+    e.reason = err.reason || 'client_error';
+    throw e;
+  }
+}
+
+/**
+ * 送物品照片，拿 AI 畫的簡單向量圖（/api/sketch）。失敗回傳 null（網頁改用自己的造型）。
+ */
+export async function requestSketch(payload, options = {}) {
+  try {
+    const data = await postJson('/api/sketch', payload, options.timeoutMs ?? TIMEOUT_MS.sketch, options.simulate);
+    return data && Array.isArray(data.parts) ? data : null;
+  } catch {
+    return null;
   }
 }
 

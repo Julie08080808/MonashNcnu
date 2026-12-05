@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0d12">
+<title>Glitch Street・場景重建</title>
+<style>
+  :root { --bg: #0e0d12; --panel: #18171f; --line: #2a2833; --text: #f1efe9; --dim: #8d8a99; --accent: #c9b458; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; display: flex; justify-content: center; }
+  .app { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: 12px; padding: max(16px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: baseline; justify-content: space-between; }
+  .logo { font-size: 20px; font-weight: 800; } .logo span { color: var(--accent); }
+  .sub { font-size: 12px; color: var(--dim); }
+  .stage { position: relative; width: min(100%, calc((100svh - 300px) * .75)); min-width: 220px; align-self: center; aspect-ratio: 3 / 4;
+           border-radius: 20px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); touch-action: none; }
+  #gl { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+             text-align: center; padding: 24px; color: var(--dim); font-size: 14px; line-height: 1.6; }
+  .overlay b { color: var(--text); font-size: 17px; }
+  .spin { width: 34px; height: 34px; border: 3px solid rgba(255,255,255,.2); border-top-color: var(--text); border-radius: 50%; animation: r .8s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .tag { position: absolute; top: 12px; left: 12px; font-size: 12px; background: rgba(14,13,18,.7); padding: 5px 10px; border-radius: 99px; }
+  .hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px; background: rgba(14,13,18,.6); padding: 5px 12px; border-radius: 99px; white-space: nowrap; }
+  .info { font-size: 13px; color: var(--dim); line-height: 1.7; }
+  .info b { color: var(--text); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12px; padding: 5px 10px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; border: 1px solid rgba(255,255,255,.3); }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto; }
+  .btn { border: 0; border-radius: 14px; padding: 14px; font-size: 15px; font-weight: 700; background: var(--text); color: var(--bg); }
+  .btn.alt { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+  .btn:disabled { opacity: .4; }
+  input[type=file] { display: none; }
+  .hidden { display: none !important; }
+  a { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">Glitch <span>Street</span></div>
+    <div class="sub">照片 → 3D 場景 <a href="./">回主畫面</a></div>
+  </header>
+
+  <div class="stage">
+    <canvas id="gl"></canvas>
+    <div class="overlay" id="overlay">
+      <b>拍一張場景</b>
+      教室、店面、巷口都可以<br>AI 會看懂照片裡有什麼，再蓋成 3D 場景<br>（人和動物不會放進場景）
+    </div>
+    <div class="tag hidden" id="tag"></div>
+    <div class="hint hidden" id="hint">← 左右拖曳轉視角 →</div>
+  </div>
+
+  <div class="info hidden" id="info"></div>
+  <div class="chips" id="chips"></div>
+
+  <div class="buttons">
+    <button class="btn" id="btn-shot">📷 拍照</button>
+    <button class="btn alt" id="btn-album">🖼️ 從相簿選</button>
+  </div>
+  <input id="camera" type="file" accept="image/*" capture="environment">
+  <input id="album" type="file" accept="image/*">
+</div>
+
+<script type="module">
+import { compressImage, PRESETS } from './lib/image.js';
+import { apiBase } from './lib/api.js';
+import { withoutLivingThings } from './shared/scene.js';
+
+const $ = id => document.getElementById(id);
+let current = null; // 目前的 3D 場景
+
+$('btn-shot').onclick = () => $('camera').click();
+$('btn-album').onclick = () => $('album').click();
+for (const input of [$('camera'), $('album')]) {
+  input.onchange = () => { const f = input.files[0]; input.value = ''; if (f) fromPhoto(f); };
+}
+
+// 網址加 ?demo=classroom → 直接載入存好的辨識結果（不用等 AI、不需要照片）
+const demo = new URLSearchParams(location.search).get('demo');
+if (demo && /^[a-z0-9-]+$/.test(demo)) {
+  fetch(`./scenes/${demo}.json`).then(r => r.ok ? r.json() : Promise.reject(new Error('找不到範例')))
+    .then(s => build(s, '📄 範例資料')).catch(e => showMessage('載入失敗', e.message));
+}
+
+async function fromPhoto(file) {
+  setBusy(true);
+  const t0 = performance.now();
+  const timer = setInterval(() => {
+    showMessage('AI 正在看照片…', `已經 ${Math.round((performance.now() - t0) / 1000)} 秒，通常要 20～40 秒`, true);
+  }, 500);
+  try {
+    const r = await compressImage(file, PRESETS.street);
+    const ctrl = new AbortController();
+    const kill = setTimeout(() => ctrl.abort(), 70_000);
+    const res = await fetch(apiBase() + '/api/scene', {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: r.base64, colors: r.colors }),
+    });
+    clearTimeout(kill);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.reason || data.error || 'HTTP ' + res.status);
+    build(data, '✨ AI 辨識');
+  } catch (e) {
+    showMessage('辨識失敗', e.name === 'AbortError' ? '等太久了，請再試一次' : `原因：${e.message}`);
+  } finally {
+    clearInterval(timer);
+    setBusy(false);
+  }
+}
+
+async function build(raw, source) {
+  const scene = withoutLivingThings(raw);
+  if (current) current.stop();
+  try {
+    const { renderScene3D } = await import('./lib/scene3d.js');
+    $('overlay').classList.add('hidden');
+    current = renderScene3D($('gl'), scene);
+  } catch (e) {
+    showMessage('3D 載入失敗', e.message);
+    return;
+  }
+  $('tag').textContent = `${source}・${scene.sceneType}`;
+  $('tag').classList.remove('hidden');
+  $('hint').classList.remove('hidden');
+  $('info').innerHTML = `<b>${esc(scene.sceneType)}</b>・${scene.indoor ? '室內' : '戶外'}・${esc(scene.timeOfDay)}<br>
+    光線：${esc(scene.lighting)}<br>配置：${esc(scene.layout)}`;
+  $('info').classList.remove('hidden');
+  $('chips').innerHTML = scene.objects.map(o =>
+    `<span class="chip"><span class="dot" style="background:${o.color || '#888'}"></span>${esc(o.name)} ×${o.count}</span>`).join('');
+}
+
+function showMessage(title, text, spinning) {
+  if (current && !spinning) { current.stop(); current = null; }
+  $('overlay').classList.remove('hidden');
+  $('overlay').innerHTML = `${spinning ? '<div class="spin"></div>' : ''}<b>${esc(title)}</b>${esc(text)}`;
+}
+
+function setBusy(b) { $('btn-shot').disabled = $('btn-album').disabled = b; }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+</script>
+</body>
+</html>

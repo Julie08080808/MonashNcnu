@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "ai",
+  "note": "pic/Classroom.png 經 gemma-4（/api/scene）辨識的結果，已拿掉人。只有文字描述，沒有照片。",
+  "indoor": true,
+  "sceneType": "辦公室或教室",
+  "timeOfDay": "白天",
+  "lighting": "均勻的白色頂燈，來自天花板嵌入式燈具，光線明亮且平坦",
+  "palette": ["#767979", "#f9fbf9", "#a7aaa5", "#e6d4b7", "#070c13"],
+  "objects": [
+    { "name": "電腦筆電", "count": 4, "color": "#333333", "position": "center", "depth": "middle" },
+    { "name": "桌子", "count": 4, "color": "#e6d4b7", "position": "center", "depth": "middle" },
+    { "name": "藍色椅子", "count": 6, "color": "#0000ff", "position": "center", "depth": "middle" },
+    { "name": "背包", "count": 3, "color": "#000000", "position": "center", "depth": "middle" },
+    { "name": "天花板燈具", "count": 10, "color": "#ffffff", "position": "center", "depth": "far" },
+    { "name": "白牆", "count": 1, "color": "#f9fbf9", "position": "center", "depth": "far" },
+    { "name": "門", "count": 1, "color": "#a7aaa5", "position": "right", "depth": "far" },
+    { "name": "地板", "count": 1, "color": "#767979", "position": "center", "depth": "near" }
+  ],
+  "layout": "長方形開放式空間，桌椅以兩組主要區域排列，左側有一張獨立工作桌，右側為兩張並排的大桌子，背景有門和白牆。",
+  "mood": ["寫實", "忙碌", "平靜"]
+}

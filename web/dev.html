@@ -3,268 +3,243 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>B 開發測試頁</title>
+<title>Glitch Street・開發測試頁</title>
 <style>
+  :root { --bg: #0e0d12; --panel: #18171f; --line: #2a2833; --text: #f1efe9; --dim: #8d8a99; --accent: #c9b458; --ok: #7ee787; --bad: #ff7b72; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif;
-         background: #15141a; color: #eee; max-width: 640px; margin-inline: auto; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
-  .modes { display: flex; gap: 8px; margin-bottom: 12px; }
-  .modes button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid #444;
-                  background: #222; color: #eee; font-size: 15px; }
-  .modes button.on { background: #c9b458; color: #111; border-color: #c9b458; font-weight: bold; }
-  .buttons { display: flex; gap: 8px; }
-  .btn { flex: 1; display: block; text-align: center; padding: 16px 8px; border-radius: 12px;
-         background: #3fa9f5; color: #fff; font-size: 17px; font-weight: bold; cursor: pointer; user-select: none; }
-  .btn.alt { background: #4caf50; }
-  .btn input { display: none; }
-  .busy .btn { opacity: .4; pointer-events: none; }
-  .hint { color: #999; font-size: 13px; margin: 8px 0 16px; }
-  #loading { display: none; padding: 12px; text-align: center; color: #fff6c8; }
-  .busy #loading { display: block; }
-  #error { display: none; padding: 12px; border-radius: 10px; background: #5a1e1e; color: #ffd0d0; margin-bottom: 12px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 12px 0; }
-  td { padding: 6px 4px; border-bottom: 1px solid #333; vertical-align: top; }
-  td:first-child { color: #aaa; width: 34%; }
-  .pass { color: #7ee787; } .fail { color: #ff7b72; } .warn { color: #e3b341; }
-  .previews { display: flex; gap: 8px; }
-  .previews figure { flex: 1; margin: 0; }
-  .previews img { width: 100%; border-radius: 8px; background: #000; }
-  figcaption { font-size: 12px; color: #999; text-align: center; margin-top: 4px; }
-  .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
-  .swatch { width: 64px; text-align: center; font-size: 11px; }
-  .swatch div { height: 40px; border-radius: 6px; border: 1px solid #555; }
-  h2 { font-size: 17px; margin: 24px 0 8px; border-top: 1px solid #333; padding-top: 16px; }
-  .row { margin: 8px 0; font-size: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .send { width: 100%; padding: 14px; border-radius: 12px; border: 0; background: #ff5722; color: #fff;
-          font-size: 16px; font-weight: bold; }
-  .send:disabled { opacity: .4; }
-  .card { margin-top: 12px; padding: 12px; border-radius: 10px; background: #222; font-size: 14px; line-height: 1.7; }
-  .chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
-  .cooling .btn { opacity: .4; pointer-events: none; }
-  #cooldown { display: none; margin-top: 8px; padding: 10px; border-radius: 10px; background: #3a3420; color: #fff6c8; text-align: center; }
-  .cooling #cooldown { display: block; }
-  #maze-canvas { width: 100%; max-width: 336px; image-rendering: pixelated; border-radius: 6px; display: block; margin-top: 8px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; }
+  .app { max-width: 640px; margin: 0 auto; padding: 16px 16px 40px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 19px; margin: 0; }
+  a { color: var(--dim); font-size: 13px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 small { color: var(--dim); font-weight: 400; font-size: 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  button, .file { border: 0; border-radius: 10px; padding: 9px 14px; font-size: 14px; font-weight: 600; background: var(--text); color: var(--bg); cursor: pointer; }
+  button.alt, .file.alt { background: #2a2833; color: var(--text); }
+  button:disabled { opacity: .4; }
+  .file input { display: none; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--dim); font-weight: 500; }
+  td:first-child { color: var(--dim); width: 32%; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .dim { color: var(--dim); }
+  pre { background: #0b0a0f; border-radius: 10px; padding: 10px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
+  .thumb { width: 96px; border-radius: 8px; }
+  .sw { display: inline-flex; align-items: center; gap: 5px; margin: 0 8px 4px 0; font-size: 12px; }
+  .sw i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(255,255,255,.3); }
+  .badge { display: inline-block; min-width: 64px; text-align: center; padding: 8px 14px; border-radius: 10px; font-size: 22px; font-weight: 800; }
+  .el-table td:first-child { width: auto; }
+  .el-table tr.hit { background: rgba(201,180,88,.15); }
+  .chip { display: inline-block; width: 40px; height: 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25); vertical-align: middle; }
+  input[type=color] { width: 48px; height: 36px; border: 0; background: none; padding: 0; }
+  input[type=text] { background: #0b0a0f; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 14px; width: 110px; }
+  label.radio { display: inline-flex; gap: 4px; align-items: center; }
 </style>
 </head>
 <body>
-<h1>B 開發測試頁 <a href="./" style="font-size:13px;color:#3fa9f5">← 回正式畫面</a></h1>
+<div class="app">
+  <header>
+    <h1>開發測試頁</h1>
+    <a href="./">← 回主畫面</a>
+  </header>
 
-<div class="modes">
-  <button id="mode-street" class="on">街景（長邊 1024・≤300KB）</button>
-  <button id="mode-item">物品（長邊 768・≤150KB）</button>
+  <!-- ① 系統狀態 -->
+  <section>
+    <h2>系統狀態</h2>
+    <table>
+      <tr><td>API 網址</td><td id="api-url"></td></tr>
+      <tr><td>Worker 連線</td><td><span id="ping-out" class="dim">還沒測</span> <button class="alt" id="btn-ping">測試連線</button></td></tr>
+      <tr><td>武器冷卻</td><td><span id="cd-out"></span> <button class="alt" id="btn-cd">清除冷卻</button></td></tr>
+    </table>
+  </section>
+
+  <!-- ② 照片壓縮檢查 -->
+  <section>
+    <h2>照片壓縮檢查 <small>B1：大小、尺寸、時間、方向、主色</small></h2>
+    <div class="row">
+      <label class="file">選照片<input id="file" type="file" accept="image/*"></label>
+      <label class="radio"><input type="radio" name="preset" value="room" checked> 房間（長邊 1024・≤300KB）</label>
+      <label class="radio"><input type="radio" name="preset" value="item"> 物品（長邊 768・≤150KB）</label>
+    </div>
+    <div id="cmp-out"></div>
+  </section>
+
+  <!-- ③ 網路模擬 -->
+  <section>
+    <h2>網路模擬 <small>下面兩個 API 測試會套用</small></h2>
+    <div class="row">
+      <label class="radio"><input type="radio" name="sim" value="" checked> 正常</label>
+      <label class="radio"><input type="radio" name="sim" value="offline"> 斷網</label>
+      <label class="radio"><input type="radio" name="sim" value="slow"> 太慢（馬上逾時）</label>
+    </div>
+  </section>
+
+  <!-- ④ API 測試：房間 -->
+  <section>
+    <h2>API 測試：房間 <small>/api/scene，AI 約 20～40 秒</small></h2>
+    <div class="row"><button id="btn-scene" disabled>先在上面選照片</button></div>
+    <div id="scene-out"></div>
+  </section>
+
+  <!-- ⑤ API 測試：武器 -->
+  <section>
+    <h2>API 測試：武器 <small>/api/weapon（不受冷卻限制）</small></h2>
+    <div class="row"><button id="btn-weapon" disabled>先在上面選照片</button></div>
+    <div id="weapon-out"></div>
+  </section>
+
+  <!-- ⑥ 顏色 → 元素 -->
+  <section>
+    <h2>顏色 → 元素 <small>依「1.2 RGB 顏色辨識範圍」，8 種元素</small></h2>
+    <div class="row">
+      <input type="color" id="pick" value="#e6c832">
+      <input type="text" id="hex" value="#e6c832" maxlength="7">
+      <span class="badge" id="el-badge"></span>
+      <span id="el-info" class="dim"></span>
+    </div>
+    <table class="el-table" id="el-table"></table>
+    <p class="dim" style="font-size:12px;margin:8px 0 0">雷（紫）另外要求 R−G ≥ 30、B−G ≥ 40；光（白）和暗（黑）要求 RGB 最大值與最小值相差 ≤ 30。
+      範圍重疊時，雷／光／暗優先，其他選最接近代表色的。注意：遊戲的保底武器目前還是用 5 元素規則（需求 2.3）。</p>
+  </section>
 </div>
-
-<div class="buttons">
-  <!-- B1-01：capture="environment" → 直接開後鏡頭 -->
-  <label class="btn">📷 拍照
-    <input id="camera" type="file" accept="image/*" capture="environment">
-  </label>
-  <!-- B1-02：不加 capture → iPhone 才會出現相簿 -->
-  <label class="btn alt">🖼️ 從相簿選
-    <input id="album" type="file" accept="image/*">
-  </label>
-</div>
-<div id="cooldown"></div>
-<p class="hint">直拍一張、橫拍一張，看看右邊「壓縮後」的方向是否和左邊「原圖」一樣。</p>
-
-<div id="loading">⏳ 處理中…（按鈕暫時不能按）</div>
-<div id="error"></div>
-<div id="result"></div>
-
-<section id="b4">
-  <h2>B4 保底測試</h2>
-  <p class="hint">先在上面拍一張照，再按「送出」。AI 成功會看到 source = ai；AI 失敗或太慢會看到 source = fallback 和原因。同一張照片再送一次會走快取，幾乎馬上回來。</p>
-  <div class="row">網路狀況：
-    <label><input type="radio" name="sim" value="" checked> 正常</label>
-    <label><input type="radio" name="sim" value="offline"> 模擬斷網</label>
-    <label><input type="radio" name="sim" value="slow"> 模擬太慢</label>
-  </div>
-  <div class="row" id="glitch-row">錯位程度：<input id="glitch" type="range" min="0" max="100" value="50"> <span id="glitch-val">50</span></div>
-  <button id="send" class="send" disabled>先拍一張照</button>
-  <div id="api-result"></div>
-
-  <h2>顏色 → 五行 小工具</h2>
-  <div class="row"><input id="pick" type="color" value="#3fa9f5"> <span id="pick-out"></span></div>
-</section>
 
 <script type="module">
 import { compressImage, PRESETS } from './lib/image.js';
-import { requestMaze, requestWeapon, apiBase } from './lib/api.js';
-import { colorToElement, fallbackWeapon, ELEMENTS } from '../shared/element.js';
-import { cooldownRemaining } from './lib/cooldown.js';
+import { apiBase } from './lib/api.js';
+import { cooldownRemaining, resetCooldown } from './lib/cooldown.js';
+import { fallbackWeapon } from './shared/element.js';
+import { classifyColor, ELEMENTS8 } from './shared/colorRules.js';
 
-let mode = 'street';
-let last = null; // 最後一次壓縮的結果 { mode, r }
-let busy = false; // 壓縮中
-let sending = false; // 等待 Worker 回應中
 const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kb = n => (n / 1000).toFixed(1) + ' KB';
+const ok = (cond, yes, no) => `<span class="${cond ? 'ok' : 'bad'}">${cond ? '✅ ' + yes : '❌ ' + no}</span>`;
+const sim = () => document.querySelector('input[name=sim]:checked').value;
+let photo = null; // 最後選的照片（原始檔）
 
-// B3-06：物品模式冷卻中 → 拍照、相簿、送出都不能按，顯示倒數
-function updateCooldown() {
-  const left = cooldownRemaining();
-  const cooling = mode === 'item' && left > 0;
-  document.body.classList.toggle('cooling', cooling);
-  $('cooldown').textContent = cooling ? `⏳ 冷卻中，${Math.ceil(left / 1000)} 秒後才能再拍物品` : '';
-  if (!busy) $('camera').disabled = $('album').disabled = cooling;
-  if (last && last.mode === 'item' && !sending) $('send').disabled = cooling;
-}
-setInterval(updateCooldown, 200);
-
-for (const m of ['street', 'item']) {
-  $('mode-' + m).onclick = () => {
-    mode = m;
-    $('mode-street').classList.toggle('on', m === 'street');
-    $('mode-item').classList.toggle('on', m === 'item');
-    updateCooldown();
-  };
-}
-
-for (const input of [$('camera'), $('album')]) {
-  input.onchange = async () => {
-    const file = input.files[0];
-    input.value = ''; // 清掉，同一張再選一次也會觸發
-    if (!file) return;
-    await handle(file);
-  };
-}
-
-async function handle(file) {
-  // B1-08：上傳中顯示 Loading、按鈕不能連點
-  busy = true;
-  document.body.classList.add('busy');
-  $('camera').disabled = $('album').disabled = true;
-  $('error').style.display = 'none';
-  $('result').innerHTML = '';
-  try {
-    const preset = PRESETS[mode];
-    const r = await compressImage(file, preset);
-    show(file, r, preset);
-    last = { mode, r };
-    $('send').disabled = false;
-    $('send').textContent = mode === 'street' ? '送出街景 → 拿迷宮' : '送出物品 → 拿武器';
-    $('glitch-row').style.display = mode === 'street' ? '' : 'none';
-  } catch (e) {
-    $('error').textContent = e.code === 'UNSUPPORTED_IMAGE' ? e.message : '發生錯誤：' + e.message;
-    $('error').style.display = 'block';
-  } finally {
-    busy = false;
-    document.body.classList.remove('busy');
-    $('camera').disabled = $('album').disabled = false;
-    updateCooldown();
-  }
-}
-
-function show(file, r, preset) {
-  const kb = n => (n / 1000).toFixed(1) + ' KB';
-  const ok = (cond, yes, no) => `<span class="${cond ? 'pass' : 'fail'}">${cond ? '✅ ' + yes : '❌ ' + no}</span>`;
-  const longEdge = Math.max(r.width, r.height);
-  const shape = r.width === r.height ? '正方形' : r.height > r.width ? '直的' : '橫的';
-  const origUrl = URL.createObjectURL(file);
-  const newUrl = URL.createObjectURL(r.blob);
-
-  $('result').innerHTML = `
-    <div class="previews">
-      <figure><img src="${origUrl}"><figcaption>原圖（瀏覽器顯示）</figcaption></figure>
-      <figure><img src="${newUrl}"><figcaption>壓縮後</figcaption></figure>
-    </div>
-    <table>
-      <tr><td>檔案大小</td><td>${kb(r.originalBytes)} → <b>${kb(r.bytes)}</b><br>
-        ${ok(r.bytes <= preset.maxBytes, '≤ ' + kb(preset.maxBytes), '超過 ' + kb(preset.maxBytes))}</td></tr>
-      <tr><td>尺寸</td><td>${r.width} × ${r.height}（${shape}）<br>
-        ${ok(longEdge <= preset.maxEdge, '長邊 ' + longEdge + ' ≤ ' + preset.maxEdge, '長邊太長')}</td></tr>
-      <tr><td>花費時間</td><td>${r.ms} ms<br>${ok(r.ms <= 1000, '≤ 1 秒', '超過 1 秒')}</td></tr>
-      <tr><td>方向</td><td><span class="warn">👀 請用眼睛比對上面兩張圖方向是否一樣</span></td></tr>
-      <tr><td>JPEG 品質</td><td>${r.quality}${r.quality < preset.quality ? '（太大，已降品質重壓）' : ''}</td></tr>
-      <tr><td>Base64 長度</td><td>${kb(r.base64.length)}（送給 Worker 的文字大小）</td></tr>
-      <tr><td>原始格式</td><td>${file.type || '未知'}</td></tr>
-      <tr><td>主色</td><td><div class="swatches">${r.colors.map(c =>
-        `<div class="swatch"><div style="background:${c}"></div>${c}</div>`).join('')}</div></td></tr>
-    </table>`;
-}
-
-// ───────── B4 保底測試 ─────────
-
-$('glitch').oninput = () => { $('glitch-val').textContent = $('glitch').value; };
-
-$('send').onclick = async () => {
-  if (!last) return;
-  const simulate = document.querySelector('input[name=sim]:checked').value || undefined;
-  const btn = $('send');
-  const label = btn.textContent;
-  sending = true;
-  btn.disabled = true;
-  btn.textContent = '⏳ 等待回應…';
+// ───── ① 系統狀態 ─────
+$('api-url').textContent = apiBase();
+$('btn-ping').onclick = async () => {
+  // 送一個沒有圖片的請求：Worker 會直接回保底（no_image），不會用到 AI 額度
+  $('ping-out').textContent = '測試中…';
   const t0 = performance.now();
   try {
-    if (last.mode === 'item') {
-      const w = await requestWeapon({ image: last.r.base64, colors: last.r.colors }, { simulate });
-      showWeapon(w, performance.now() - t0);
-    } else {
-      const m = await requestMaze({ image: last.r.base64, colors: last.r.colors, glitchLevel: Number($('glitch').value) }, { simulate });
-      showMaze(m, performance.now() - t0);
-    }
+    const res = await fetch(apiBase() + '/api/weapon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const ms = Math.round(performance.now() - t0);
+    $('ping-out').innerHTML = res.ok ? `<span class="ok">✅ 連得到（${ms} ms）</span>` : `<span class="bad">❌ HTTP ${res.status}</span>`;
   } catch (e) {
-    $('api-result').innerHTML = e.code === 'COOLDOWN'
-      ? `<div class="card"><span class="warn">⏳ ${e.message}，這次沒有送出（B3-06）</span></div>`
-      : `<div class="card"><span class="fail">❌ ${e.message}</span>（原因：${e.reason}）<br>
-      <span class="hint">B4-07：迷宮斷網時只顯示「請重試」，手機不自己產生迷宮。</span></div>`;
-  } finally {
-    sending = false;
-    btn.disabled = false;
-    btn.textContent = label;
-    updateCooldown();
+    $('ping-out').innerHTML = `<span class="bad">❌ 連不到（${esc(e.message)}）</span>`;
   }
 };
+const showCd = () => { const s = Math.ceil(cooldownRemaining() / 1000); $('cd-out').textContent = s ? `冷卻中，還要 ${s} 秒` : '沒有冷卻'; };
+$('btn-cd').onclick = () => { resetCooldown(); showCd(); };
+setInterval(showCd, 300); showCd();
 
-function where(src, reason) {
-  return reason && reason.startsWith('client_') ? '📱 手機自己產生' : '☁️ Worker 回傳';
-}
+// ───── ② 照片壓縮檢查 ─────
+const preset = () => document.querySelector('input[name=preset]:checked').value;
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  $('file').value = '';
+  if (!f) return;
+  photo = f;
+  for (const id of ['btn-scene', 'btn-weapon']) $(id).disabled = false;
+  $('btn-scene').textContent = '送出照片 → 房間';
+  $('btn-weapon').textContent = '送出照片 → 武器';
+  await showCompression();
+};
+for (const r of document.querySelectorAll('input[name=preset]')) r.onchange = () => photo && showCompression();
 
-function showWeapon(w, ms) {
-  $('api-result').innerHTML = `<div class="card">
-    <b style="font-size:18px">${w.elementZh}・${w.weaponName}</b> <span class="chip" style="background:${w.color}"></span><br>
-    物品：${w.objectLabel}<br>
-    來源：${where(w.source, w.fallbackReason)}　source = <code>${w.source}</code>，fallbackReason = <code>${w.fallbackReason}</code><br>
-    數值：傷害 ${w.damage}・距離 ${w.range}・角度 ${w.arcDeg}°・特效 ${w.vfx}<br>
-    花費：${Math.round(ms)} ms　（Worker：${apiBase()}）
-  </div>`;
-}
-
-function showMaze(m, ms) {
-  $('api-result').innerHTML = `<div class="card">
-    來源：${where(m.source, m.fallbackReason)}　source = <code>${m.source}</code>，fallbackReason = <code>${m.fallbackReason}</code><br>
-    大小 ${m.size.w}×${m.size.h}・seed ${m.seed}・錯位程度 ${m.glitchLevel}・出生點 ${m.spawns.length} 個・錯位區 ${m.glitchZones.length} 個<br>
-    顏色：${Object.entries(m.palette).map(([k, c]) => `${k} <span class="chip" style="background:${c}"></span>`).join('　')}<br>
-    JSON 大小：${(JSON.stringify(m).length / 1000).toFixed(1)} KB・花費 ${Math.round(ms)} ms<br>
-    <span class="hint">🟢 出生點　🔴 出口　🟣 錯位區</span>
-    <canvas id="maze-canvas"></canvas>
-  </div>`;
-  const s = 16, c = $('maze-canvas');
-  c.width = m.size.w * s; c.height = m.size.h * s;
-  const x = c.getContext('2d');
-  m.grid.forEach((row, y) => [...row].forEach((ch, i) => {
-    x.fillStyle = ch === '#' ? m.palette.wall : m.palette.floor;
-    x.fillRect(i * s, y * s, s, s);
-  }));
-  for (const z of m.glitchZones) {
-    x.fillStyle = 'rgba(190, 80, 255, .45)';
-    x.beginPath(); x.arc((z.x + .5) * s, (z.y + .5) * s, (z.r + .5) * s, 0, Math.PI * 2); x.fill();
+async function showCompression() {
+  const p = preset() === 'room' ? PRESETS.street : PRESETS.item;
+  try {
+    const r = await compressImage(photo, p);
+    const long = Math.max(r.width, r.height);
+    $('cmp-out').innerHTML = `<table>
+      <tr><td>縮圖</td><td><img class="thumb" src="${URL.createObjectURL(r.blob)}"></td></tr>
+      <tr><td>檔案大小</td><td>${kb(r.originalBytes)} → <b>${kb(r.bytes)}</b>　${ok(r.bytes <= p.maxBytes, '≤ ' + kb(p.maxBytes), '超過 ' + kb(p.maxBytes))}</td></tr>
+      <tr><td>尺寸</td><td>${r.width} × ${r.height}（${r.height > r.width ? '直的' : r.height < r.width ? '橫的' : '正方形'}）　${ok(long <= p.maxEdge, '長邊 ' + long, '長邊太長')}</td></tr>
+      <tr><td>壓縮時間</td><td>${r.ms} ms　${ok(r.ms <= 1000, '≤ 1 秒', '超過 1 秒')}</td></tr>
+      <tr><td>JPEG 品質</td><td>${r.quality}</td></tr>
+      <tr><td>主色（→ 元素）</td><td>${r.colors.map(c => { const k = classifyColor(c); return `<span class="sw"><i style="background:${c}"></i>${c} ${k ? k.zh : ''}</span>`; }).join('')}</td></tr>
+    </table>`;
+  } catch (e) {
+    $('cmp-out').innerHTML = `<p class="bad">${esc(e.message)}</p>`;
   }
-  const dot = (p, color) => { x.fillStyle = color; x.beginPath(); x.arc((p.x + .5) * s, (p.y + .5) * s, s * .35, 0, Math.PI * 2); x.fill(); };
-  m.spawns.forEach(p => dot(p, '#3ddc84'));
-  dot(m.exit, '#ff3b30');
 }
 
-// 顏色 → 五行 小工具
-function updatePick() {
-  const hex = $('pick').value;
-  const el = colorToElement(hex);
-  const w = fallbackWeapon([hex], 'demo');
-  $('pick-out').innerHTML = `${hex} → <b>${ELEMENTS[el].zh}</b>（${el}）例：${w.weaponName}`;
+// ───── 共用：送 API（套用網路模擬）─────
+async function callApi(path, body) {
+  if (sim() === 'offline') return { simulated: '斷網：沒有送出' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), sim() === 'slow' ? 1 : 75_000);
+  const t0 = performance.now();
+  try {
+    const res = await fetch(apiBase() + path, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, ms: Math.round(performance.now() - t0), cache: res.headers.get('x-cache'), data };
+  } catch (e) {
+    return { error: ctrl.signal.aborted ? '逾時' : '連不到伺服器', ms: Math.round(performance.now() - t0) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
-$('pick').oninput = updatePick;
-updatePick();
+
+// ───── ④ API 測試：房間 ─────
+$('btn-scene').onclick = async () => {
+  const btn = $('btn-scene');
+  btn.disabled = true;
+  const t0 = performance.now();
+  const tick = setInterval(() => { btn.textContent = `等待 AI…${Math.round((performance.now() - t0) / 1000)} 秒`; }, 500);
+  const r = await compressImage(photo, PRESETS.street);
+  const out = await callApi('/api/scene', { image: r.base64, colors: r.colors });
+  clearInterval(tick);
+  btn.disabled = false;
+  btn.textContent = '送出照片 → 房間';
+  $('scene-out').innerHTML = out.simulated ? `<p class="dim">${out.simulated}（房間沒有離線保底）</p>`
+    : out.error ? `<p class="bad">❌ ${out.error}（${out.ms} ms）</p>`
+    : `<table><tr><td>結果</td><td>${ok(out.status === 200, 'HTTP 200', 'HTTP ' + out.status)}　${out.ms} ms</td></tr>
+       ${out.data.sceneType ? `<tr><td>場景</td><td>${esc(out.data.sceneType)}・${out.data.indoor ? '室內' : '戶外'}・物件 ${out.data.objects.length} 種</td></tr>` : ''}
+       ${out.data.reason ? `<tr><td>原因</td><td class="bad">${esc(out.data.reason)}</td></tr>` : ''}</table>
+       <pre>${esc(JSON.stringify(out.data, null, 2))}</pre>`;
+};
+
+// ───── ⑤ API 測試：武器 ─────
+$('btn-weapon').onclick = async () => {
+  const btn = $('btn-weapon');
+  btn.disabled = true;
+  btn.textContent = '等待中…';
+  const r = await compressImage(photo, PRESETS.item);
+  const out = await callApi('/api/weapon', { image: r.base64, colors: r.colors });
+  btn.disabled = false;
+  btn.textContent = '送出照片 → 武器';
+  // 斷網、逾時、連不到：和手機一樣，自己用主色產生保底武器
+  const local = out.simulated || out.error
+    ? fallbackWeapon(r.colors, out.simulated ? 'client_offline' : out.error === '逾時' ? 'client_timeout' : 'client_network') : null;
+  const w = local || out.data;
+  $('weapon-out').innerHTML = `<table>
+      <tr><td>武器</td><td><b>${esc(w.elementZh)}・${esc(w.weaponName)}</b>（${esc(w.objectLabel)}）</td></tr>
+      <tr><td>來源</td><td>${local ? '📱 手機自己產生' : '☁️ Worker'}　source = <b>${esc(w.source)}</b>　fallbackReason = ${esc(w.fallbackReason)}</td></tr>
+      ${local ? '' : `<tr><td>花費／快取</td><td>${out.ms} ms　X-Cache = ${esc(out.cache)}　HTTP ${out.status}</td></tr>`}
+    </table><pre>${esc(JSON.stringify(w, null, 2))}</pre>`;
+};
+
+// ───── ⑥ 顏色 → 元素 ─────
+function showElement(hex) {
+  const k = classifyColor(hex);
+  if (!k) return;
+  const e = ELEMENTS8.find(x => x.key === k.element);
+  $('el-badge').textContent = k.zh;
+  $('el-badge').style.background = e ? e.color : '#2a2833';
+  $('el-badge').style.color = e && ['light', 'metal'].includes(e.key) ? '#111' : '#fff';
+  $('el-info').innerHTML = `RGB ${k.rgb.join(', ')}　符合：${k.matches.join('、') || '沒有'}　最接近：${k.nearest}`;
+  $('el-table').innerHTML = `<tr><th>元素</th><th>R</th><th>G</th><th>B</th><th>代表色</th></tr>` +
+    ELEMENTS8.map(x => `<tr class="${x.key === k.element ? 'hit' : ''}"><td>${x.zh}</td><td>${x.r.join('–')}</td><td>${x.g.join('–')}</td><td>${x.b.join('–')}</td><td><span class="chip" style="background:${x.color}"></span></td></tr>`).join('');
+}
+$('pick').oninput = () => { $('hex').value = $('pick').value; showElement($('pick').value); };
+$('hex').oninput = () => { const v = $('hex').value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) { $('pick').value = v; showElement(v); } };
+showElement($('pick').value);
 </script>
 </body>
 </html>

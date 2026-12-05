@@ -37,7 +37,7 @@
   /* 模式切換 */
   .tabs { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-radius: 12px; padding: 4px; }
   .tabs button {
-    border: 0; background: transparent; color: var(--dim); font-size: 15px; font-weight: 600;
+    border: 0; background: transparent; color: var(--dim); font-size: 15px; font-weight: 600; white-space: nowrap;
     padding: 10px 0; border-radius: 9px; transition: background .2s, color .2s;
   }
   .tabs button.on { background: var(--text); color: var(--bg); }
@@ -49,8 +49,15 @@
     aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden;
     background: var(--panel); border: 1px solid var(--line);
   }
-  #canvas, #gl { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #canvas, #gl, #cam { position: absolute; inset: 0; width: 100%; height: 100%; }
   #gl { transition: opacity .2s; }
+  #cam { object-fit: cover; background: #000; }
+  .cam-open {
+    border: 0; background: rgba(255,255,255,.06); color: var(--text); width: 92px; height: 92px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background .2s, transform .15s;
+  }
+  .cam-open:active { transform: scale(.94); background: rgba(255,255,255,.12); }
+  .cam-open svg { opacity: .9; }
   .idle {
     position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; color: var(--dim); text-align: center; padding: 24px; transition: opacity .3s;
@@ -106,9 +113,6 @@
   @keyframes fadeup { from { opacity: 0; transform: translateY(6px); } }
 
   /* 錯位程度 */
-  .glitch { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--dim); }
-  .glitch input { flex: 1; accent-color: var(--accent); }
-  .glitch output { width: 28px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
   .hidden { display: none !important; }
 
   /* 按鈕列 */
@@ -155,17 +159,21 @@
   </header>
 
   <div class="tabs" role="tablist">
-    <button id="tab-street" class="on" role="tab">🏙️ 街景 → 迷宮</button>
-    <button id="tab-item" role="tab">🗡️ 物品 → 武器</button>
+    <button id="tab-room" class="on" role="tab">🏠 照片→房間</button>
+    <button id="tab-item" role="tab">🗡️ 物品→武器</button>
   </div>
 
   <div class="stage" id="stage">
     <canvas id="canvas" width="600" height="800"></canvas>
     <canvas id="gl" class="hidden"></canvas>
+    <!-- 畫面裡的即時相機：點中間的相機圖示打開，按白色按鈕拍照 -->
+    <video id="cam" class="hidden" playsinline muted autoplay></video>
     <div class="idle" id="idle">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.6l1.4-2h7l1.4 2h1.6A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="12.5" r="3.8"/></svg>
-      <b id="idle-title">拍一張街景</b>
-      <p id="idle-text">巷口、招牌、夜市都可以<br>它會變成大家一起闖的迷宮</p>
+      <button class="cam-open" id="btn-cam" aria-label="開啟相機">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.6l1.4-2h7l1.4 2h1.6A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="12.5" r="3.8"/></svg>
+      </button>
+      <b id="idle-title">拍一個房間</b>
+      <p id="idle-text"></p>
     </div>
     <div class="card-wrap hidden" id="card-wrap"></div>
     <div class="tag" id="tag"></div>
@@ -174,10 +182,6 @@
 
   <div class="chips" id="chips"></div>
 
-  <label class="glitch" id="glitch-row">錯位程度
-    <input id="glitch" type="range" min="0" max="100" value="50">
-    <output id="glitch-val">50</output>
-  </label>
 
   <div class="controls">
     <button class="side" id="btn-album" aria-label="從相簿選">
@@ -200,10 +204,10 @@
 
 <script type="module">
 import { compressImage, PRESETS } from './lib/image.js';
-import { requestMaze, requestWeapon, apiBase } from './lib/api.js';
+import { requestWeapon, requestScene, requestSketch, apiBase } from './lib/api.js';
+import { withoutLivingThings } from './shared/scene.js';
 import { cooldownRemaining, COOLDOWN_MS } from './lib/cooldown.js';
-import { ELEMENTS } from '../shared/element.js';
-import { renderCity } from './lib/preview.js';
+import { ELEMENTS } from './shared/element.js';
 import { toyFor, drawToy } from './lib/toys.js';
 
 const $ = id => document.getElementById(id);
@@ -212,38 +216,39 @@ const ctx = canvas.getContext('2d');
 const W = canvas.width, H = canvas.height;
 const MIN_ANIM_MS = 1400; // 結果太快回來（例如快取）也至少播一下轉換動畫
 
-let mode = 'street';
+let mode = 'room';
 let busy = false;
 let anim = null;        // 正在跑的動畫
 let animStop = null;    // 街區預覽的停止函式
-let lastStreet = null;  // 迷宮失敗時「重試」用
+let lastRoom = null;    // 房間失敗時「重試」用
 
 const TEXT = {
-  street: {
-    idleTitle: '拍一張街景', idleText: '巷口、招牌、夜市都可以<br>它會變成大家一起闖的迷宮',
-    steps: ['辨識街景…', '擷取顏色…', '繪製迷宮…', '檢查出口…'],
-  },
   item: {
     idleTitle: '拍一個物品', idleText: '湯匙、植物、水杯、打火機…<br>它會變成一把五行武器',
-    steps: ['分析材質…', '判斷五行…', '鍛造武器…'],
+    steps: ['分析物品…', '判斷元素…', '鍛造武器…', '描繪物品…', '上色…'],
+  },
+  room: {
+    idleTitle: '拍一個房間', idleText: '教室、店面、客廳都可以<br>AI 會看懂照片，蓋成 3D 房間<br>（人和動物不會放進去）',
+    steps: ['辨識空間…', '找出家具…', '量顏色…', '擺放物件…', '蓋房間…'],
   },
 };
+// 每個模式用哪一種壓縮設定（房間用街景的設定：長邊 1024）
+const PRESET_OF = { item: PRESETS.item, room: PRESETS.street };
 
 // ───────── 模式切換 ─────────
 function setMode(m) {
   if (busy) return;
   mode = m;
-  $('tab-street').classList.toggle('on', m === 'street');
   $('tab-item').classList.toggle('on', m === 'item');
-  $('glitch-row').classList.toggle('hidden', m !== 'street');
+  $('tab-room').classList.toggle('on', m === 'room');
   resetStage();
   refreshButtons();
 }
-$('tab-street').onclick = () => setMode('street');
 $('tab-item').onclick = () => setMode('item');
-$('glitch').oninput = () => { $('glitch-val').textContent = $('glitch').value; };
+$('tab-room').onclick = () => setMode('room');
 
 function resetStage() {
+  closeCamera();
   stopAnim();
   ctx.clearRect(0, 0, W, H);
   $('idle').style.opacity = 1;
@@ -257,9 +262,56 @@ function resetStage() {
   document.documentElement.style.setProperty('--glow', 'var(--accent)');
 }
 
+// ───────── 畫面裡的即時相機 ─────────
+// 點中間的相機圖示（或相機還沒開時按白色按鈕）→ 在畫面框裡開後鏡頭；相機開著時按白色按鈕＝拍照。
+// 手機或瀏覽器不允許網頁開相機時（例如主辦預覽的沙箱），改用手機本身的相機 App（原本的做法）。
+let camStream = null;
+
+async function openCamera() {
+  if (busy) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return $('camera').click();
+  resetStage();
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+      audio: false,
+    });
+  } catch (e) {
+    camStream = null;
+    toast('沒辦法在網頁裡開相機，改用手機相機');
+    return $('camera').click();
+  }
+  const v = $('cam');
+  v.srcObject = camStream;
+  v.classList.remove('hidden');
+  $('idle').style.opacity = 0;
+  setStatus('對準後按白色按鈕拍照');
+}
+
+function closeCamera() {
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null;
+  const v = $('cam');
+  v.srcObject = null;
+  v.classList.add('hidden');
+}
+
+async function capturePhoto() {
+  const v = $('cam');
+  if (!v.videoWidth) return; // 相機畫面還沒出來
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .92));
+  closeCamera();
+  if (blob) run(new File([blob], 'camera.jpg', { type: 'image/jpeg' }));
+}
+
 // ───────── 按鈕、冷卻圓環 ─────────
-$('btn-shot').onclick = () => $('camera').click();
-$('btn-album').onclick = () => $('album').click();
+$('btn-cam').onclick = openCamera;
+$('btn-shot').onclick = () => (camStream ? capturePhoto() : openCamera());
+$('btn-album').onclick = () => { closeCamera(); $('album').click(); };
 for (const input of [$('camera'), $('album')]) {
   input.onchange = () => {
     const file = input.files[0];
@@ -269,8 +321,8 @@ for (const input of [$('camera'), $('album')]) {
 }
 
 // 處理進度（拍照鈕外圈）：AI 要等多久沒辦法事先知道，所以用「預估時間」慢慢逼近 95%，
-// 結果回來時再一口氣補滿 100%。預估值來自實測：武器約 3 秒、迷宮約 10 秒。
-const EXPECTED_MS = { item: 3000, street: 10000 };
+// 結果回來時再一口氣補滿 100%。預估值來自實測：武器約 3 秒、迷宮約 10 秒、房間約 28 秒。
+const EXPECTED_MS = { item: 12000, room: 28000 }; // 武器＋AI 畫圖一起等，約 10～20 秒
 let progress = null; // { start, expected, done }
 
 function progressValue() {
@@ -321,16 +373,20 @@ async function run(file) {
   const thisMode = mode;
   try {
     startProgress(thisMode);
-    const r = await compressImage(file, PRESETS[thisMode]);
+    const r = await compressImage(file, PRESET_OF[thisMode]);
     const img = await createImageBitmap(r.blob);
     const started = performance.now();
     startProcessing(img, TEXT[thisMode].steps);
 
-    let result, error;
+    let result, error, sketch = null;
     try {
-      result = thisMode === 'item'
-        ? await requestWeapon({ image: r.base64, colors: r.colors })
-        : await requestMaze({ image: r.base64, colors: r.colors, glitchLevel: Number($('glitch').value) });
+      if (thisMode === 'item') {
+        // 先問武器、再問 AI 畫圖（每隊同時只能 1 個請求，一起送會排隊、武器容易超時），兩個都好了才一起顯示
+        result = await requestWeapon({ image: r.base64, colors: r.colors });
+        sketch = String(result.fallbackReason || '').startsWith('client_') ? null
+          : await requestSketch({ image: r.base64, colors: r.colors });
+      }
+      else result = await requestScene({ image: r.base64, colors: r.colors });
     } catch (e) { error = e; }
 
     const wait = MIN_ANIM_MS - (performance.now() - started);
@@ -338,10 +394,14 @@ async function run(file) {
     await finishProgress();
     stopAnim();
 
-    if (thisMode === 'street') lastStreet = { r };
-    if (error) return showError(error, img);
-    if (thisMode === 'item') showWeapon(result, img, toyFor(result, r.colors[0]));
-    else await showMaze(result, img);
+    if (thisMode === 'room') lastRoom = { r, img };
+    if (error) {
+      if (thisMode === 'room') return showRoomError(error, img);
+      resetStage();
+      return toast(error.message); // 武器只有「冷卻中」會走到這裡，其他失敗都會自動產生保底武器
+    }
+    if (thisMode === 'item') showWeapon(result, img, toyFor(result, r.colors[0]), sketch);
+    else await showRoom(result);
   } catch (e) {
     progress = null;
     resetStage();
@@ -403,7 +463,7 @@ function stopAnim() {
 
 // ───────── 動畫 2：武器卡翻出來 ─────────
 // toy：卡通動畫物品（造型依物品名稱、顏色用照片裡物品的顏色）
-function showWeapon(w, img, toy) {
+function showWeapon(w, img, toy, sketch) {
   const e = ELEMENTS[w.element] || ELEMENTS.earth;
   document.documentElement.style.setProperty('--glow', w.color || e.color);
   // 背景：照片糊掉＋五行顏色
@@ -428,11 +488,55 @@ function showWeapon(w, img, toy) {
   requestAnimationFrame(() => $('card').classList.add('in'));
   setStatus('');
   setTag(sourceLabel(w));
-  showcase($('sim'), w, toy);
+  showcase($('sim'), w, toy, sketch);
 }
 
 // ───────── 物品展示：物品從下方升起，之後慢慢上下浮動、左右輕擺，底下有五行色的光圈 ─────────
-function showcase(cv, w, toy) {
+// AI 畫的向量圖：100×100 畫布 → 物品底部在原點、寬約 200（和 toys.js 一樣的座標），
+// 每個圖形加上細的深色邊、由左上到右下的光影，看起來比較立體
+function drawSketch(c, sketch) {
+  const X = x => (x - 50) * 2, Y = y => (y - 95) * 2;
+  const shade = (hex, t) => {
+    const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return 'rgb(' + v.map(n => Math.round(t < 0 ? n * (1 + t) : n + (255 - n) * t)).join(',') + ')';
+  };
+  c.save();
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  for (const p of sketch.parts) {
+    c.beginPath();
+    if (p.t === 'rect') c.roundRect(X(p.x), Y(p.y), p.w * 2, p.h * 2, Math.min(p.r * 2, p.w, p.h));
+    else if (p.t === 'ellipse') c.ellipse(X(p.x + p.w / 2), Y(p.y + p.h / 2), p.w, p.h, 0, 0, Math.PI * 2);
+    else if (p.t === 'tri') { c.moveTo(X(p.p[0]), Y(p.p[1])); c.lineTo(X(p.p[2]), Y(p.p[3])); c.lineTo(X(p.p[4]), Y(p.p[5])); c.closePath(); }
+    if (p.t === 'rect' || p.t === 'ellipse' || p.t === 'tri') {
+      const g = c.createLinearGradient(-100, -200, 100, 0);
+      g.addColorStop(0, shade(p.c, .25));
+      g.addColorStop(.5, p.c);
+      g.addColorStop(1, shade(p.c, -.3));
+      c.fillStyle = g;
+      c.fill();
+      c.strokeStyle = shade(p.c, -.55);
+      c.lineWidth = 2;
+      c.stroke();
+    } else if (p.t === 'line') {
+      c.moveTo(X(p.p[0]), Y(p.p[1]));
+      c.lineTo(X(p.p[2]), Y(p.p[3]));
+      c.strokeStyle = p.c;
+      c.lineWidth = p.lw * 2;
+      c.stroke();
+    } else if (p.t === 'text') {
+      c.fillStyle = p.c;
+      c.font = `900 ${p.s * 2}px system-ui, "PingFang TC", "Noto Sans TC", sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(p.v, X(p.x), Y(p.y), 190);
+    }
+  }
+  c.restore();
+}
+
+// sketch：AI 畫的向量圖（有的話畫它，沒有就用 toys.js 的造型）
+function showcase(cv, w, toy, sketch) {
   const c = cv.getContext('2d');
   const CW = cv.width, CH = cv.height;
   const color = w.color;
@@ -471,7 +575,7 @@ function showcase(cv, w, toy) {
     c.translate(CW / 2, gy - 8 + (1 - e) * 60 + bob * e);
     c.rotate(Math.sin(now / 900) * .06);
     c.scale(s, s);
-    drawToy(c, toy, now);
+    if (sketch) drawSketch(c, sketch); else drawToy(c, toy, now);
     c.restore();
 
     // 一道光從左掃到右（像遊戲裡撿到道具）
@@ -490,74 +594,80 @@ function showcase(cv, w, toy) {
   requestAnimationFrame(frame);
 }
 
-// ───────── 動畫 3：迷宮變成 3D 街道，鏡頭跟著車開到出口（lib/city3d.js）─────────
-// 3D 程式（約 2 MB）第一次用到才載入；手機不支援 WebGL 時，改用 2.5D 街區（lib/preview.js）
-async function showMaze(m, img) {
-  document.documentElement.style.setProperty('--glow', m.palette.light);
+// ───────── 照片 → 3D 房間（lib/scene3d.js，人和動物不放進去）─────────
+async function showRoom(raw) {
+  const s = withoutLivingThings(raw);
   const gl = $('gl');
   try {
-    const { renderCity3D } = await import('./lib/city3d.js');
+    const { renderScene3D } = await import('./lib/scene3d.js');
     gl.classList.remove('hidden');
-    const city = renderCity3D(gl, m, img);
-    animStop = () => { city.stop(); gl.classList.add('hidden'); };
+    const room = renderScene3D(gl, s);
+    animStop = () => { room.stop(); gl.classList.add('hidden'); };
   } catch (e) {
-    console.warn('3D 失敗，改用 2.5D：', e);
-    gl.classList.add('hidden');
-    const city = renderCity(canvas, m, img);
-    animStop = city.stop;
+    console.warn('3D 房間失敗：', e);
+    resetStage();
+    toast('這支手機沒辦法顯示 3D 房間');
+    return;
   }
-
-  setStatus(`模擬跑圖 ・ ${m.spawns.length} 個出生點 ・ ${m.glitchZones.length} 個錯位區`);
-  setTag(sourceLabel(m));
-  $('chips').innerHTML = [
-    ...m.themeTags.map(t => `<span class="chip theme">#${esc(t)}</span>`),
-    ...m.landmarks.map(t => `<span class="chip">📍 ${esc(t)}</span>`),
-  ].map((h, i) => h.replace('<span', `<span style="animation-delay:${1.4 + i * .08}s"`)).join('');
+  document.documentElement.style.setProperty('--glow', 'var(--accent)');
+  setStatus(`${s.sceneType}・${s.indoor ? '室內' : '戶外'}・左右拖曳轉視角`);
+  setTag(raw.source === 'ai' ? '✨ AI 生成' : '📄 範例');
+  $('chips').innerHTML = s.objects.map((o, i) =>
+    `<span class="chip" style="animation-delay:${1 + i * .06}s"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:${o.color || '#888'}"></span>${esc(o.name)} ×${o.count}</span>`).join('');
 }
 
-// ───────── 迷宮失敗：請重試（B4-07）─────────
-function showError(err, img) {
-  if (err.code === 'COOLDOWN') { resetStage(); toast(err.message); return; }
+function showRoomError(err, img) {
   drawBlurred(img, 'blur(14px) brightness(.35)');
   setStatus('');
   const why = {
-    client_network: ['連不到伺服器', `手機找不到 ${apiBase()}<br>電腦上的 Worker 有用 npm run dev 開著嗎？`],
+    client_network: ['連不到伺服器', `手機找不到 ${apiBase()}`],
     client_offline: ['手機沒有網路', '請確認 Wi-Fi 或行動網路有打開'],
-    client_timeout: ['伺服器太忙了', '等了 28 秒還沒有回應，稍後再試一次'],
-  }[err.reason] || ['迷宮沒有生成', `伺服器回應錯誤（${esc(err.reason || '未知')}）`];
+    client_timeout: ['AI 太忙了', '等了 70 秒還沒有回應，稍後再試一次'],
+  }[err.reason] || ['房間沒有蓋出來', 'AI 沒有看懂這張照片，換一張試試'];
   $('card-wrap').innerHTML = `<div style="text-align:center;padding:0 24px">
       <div style="font-size:16px;font-weight:700;margin-bottom:6px">${why[0]}</div>
-      <div class="why">${why[1]}</div>
+      <div class="why">${esc(why[1])}</div>
       <button class="retry" id="retry">請重試</button></div>`;
   $('card-wrap').classList.remove('hidden');
-  $('retry').onclick = () => retryStreet(img);
+  $('retry').onclick = retryRoom;
 }
 
-async function retryStreet(img) {
-  if (!lastStreet || busy) return;
+async function retryRoom() {
+  if (!lastRoom || busy) return;
+  const { r, img } = lastRoom;
   busy = true;
-  refreshButtons();
   $('card-wrap').classList.add('hidden');
   const started = performance.now();
-  startProgress('street');
-  startProcessing(img, TEXT.street.steps);
+  startProgress('room');
+  startProcessing(img, TEXT.room.steps);
   let result, error;
-  try {
-    result = await requestMaze({ image: lastStreet.r.base64, colors: lastStreet.r.colors, glitchLevel: Number($('glitch').value) });
-  } catch (e) { error = e; }
+  try { result = await requestScene({ image: r.base64, colors: r.colors }); } catch (e) { error = e; }
   const wait = MIN_ANIM_MS - (performance.now() - started);
   if (wait > 0) await sleep(wait);
   await finishProgress();
   stopAnim();
   busy = false;
   refreshButtons();
-  if (error) showError(error, img); else await showMaze(result, img);
+  if (error) showRoomError(error, img); else await showRoom(result);
+}
+
+// 網址加 ?room=classroom → 直接切到房間分頁、載入存好的範例（不用拍照、不用等 AI）
+const roomDemo = new URLSearchParams(location.search).get('room');
+if (roomDemo && /^[a-z0-9-]+$/.test(roomDemo)) {
+  queueMicrotask(async () => {
+    setMode('room');
+    try {
+      const data = await fetch(`./scenes/${roomDemo}.json`).then(res => res.ok ? res.json() : Promise.reject());
+      $('idle').style.opacity = 0;
+      await showRoom({ ...data, source: 'demo' });
+    } catch { toast('找不到這個範例房間'); }
+  });
 }
 
 // ───────── 小工具 ─────────
 // AI 失敗時結果一樣正常顯示，只用小標籤註明（玩家不用知道細節）
 function sourceLabel(d) {
-  if (d.source === 'ai') return '✨ AI 生成';
+  if (d.source === 'ai') return ''; // AI 成功就不顯示標籤
   if (d.fallbackReason === 'client_network') return '📡 離線生成・連不到伺服器';
   if (String(d.fallbackReason || '').startsWith('client_')) return '📡 離線生成';
   return '⚙️ 自動生成';
@@ -594,7 +704,7 @@ function esc(s) {
 }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-setMode('street');
+setMode('room');
 </script>
 </body>
 </html>

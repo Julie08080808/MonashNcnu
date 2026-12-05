@@ -13,7 +13,7 @@
 // KV：CACHE（B5-07 快取）
 // Secret：AI_API_KEY（B5-01；本機放 .dev.vars，正式用 wrangler secret put 設定，不寫在任何程式裡）
 import { fallbackMaze, builtinMaze, generateMaze, canReachExit } from '../../shared/maze.js';
-import { fallbackWeapon, lastResortWeapon, makeWeapon } from '../../shared/element.js';
+import { fallbackWeapon, lastResortWeapon, makeWeapon, colorToElement } from '../../shared/element.js';
 import { corsHeaders, isAllowedOrigin } from './cors.js';
 import { askAI, withTimeout } from './ai.js';
 import { sha256Hex, cacheKey, readCache, writeCache } from './cache.js';
@@ -35,6 +35,13 @@ export default {
       return new Response(null, { status: isAllowedOrigin(origin, env) ? 204 : 403, headers: cors });
     }
 
+    const aiOnly = { '/api/scene': 'scene', '/api/sketch': 'sketch' }[pathname];
+    if (aiOnly) {
+      if (request.method !== 'POST') return json({ error: 'method_not_allowed', hint: '請用 POST' }, 405, cors);
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'origin_not_allowed' }, 403, cors);
+      return handleAiOnly(aiOnly, request, env, ctx, cors);
+    }
+
     const api = { '/api/maze': 'maze', '/api/weapon': 'weapon' }[pathname];
     if (!api) return json({ error: 'not_found' }, 404, cors);
     if (request.method !== 'POST') return json({ error: 'method_not_allowed', hint: '請用 POST' }, 405, cors);
@@ -53,6 +60,8 @@ export default {
 async function handle(api, request, env, ctx, cors) {
   const start = Date.now();
   const body = await readBody(request);
+  // 武器的元素由物品的主色決定（8 元素顏色表），AI 只負責認物品、取名字
+  if (api === 'weapon') body.element = colorToElement(Array.isArray(body.colors) ? body.colors[0] : null) || 'earth';
 
   if (typeof body.image === 'string' && body.image.length > MAX_IMAGE_CHARS[api]) {
     log({ api, ms: Date.now() - start, source: 'rejected', fallbackReason: 'image_too_large' });
@@ -69,6 +78,43 @@ async function handle(api, request, env, ctx, cors) {
   // B5-05：log 只記這 4 樣，不記照片、不記主色（B5-04）
   log({ api, ms: Date.now() - start, source: result.data.source, fallbackReason: result.data.fallbackReason });
   return json(result.data, 200, { ...cors, 'X-Cache': result.cache });
+}
+
+// 只靠 AI 的功能（沒有保底）：
+//   /api/scene  照片 → 房間場景描述（3D 房間用）
+//   /api/sketch 物品照片 → 簡單向量圖（武器卡上畫出物品的樣子）
+// 失敗就回 502 和原因（網頁會改用自己的造型）。同一張圖 24 小時內走快取（B5-07）。
+// log 一樣只記 4 個欄位（B5-05），照片不存不記（B5-04）。
+const AI_ONLY = {
+  scene:  { timeoutMs: 60_000, maxChars: MAX_IMAGE_CHARS.maze },   // 回答比較長，不受迷宮 25 秒的限制
+  sketch: { timeoutMs: 30_000, maxChars: MAX_IMAGE_CHARS.weapon },
+};
+async function handleAiOnly(kind, request, env, ctx, cors) {
+  const start = Date.now();
+  const cfg = AI_ONLY[kind];
+  const body = await readBody(request);
+  if (typeof body.image !== 'string' || !body.image) return json({ error: 'no_image' }, 400, cors);
+  if (body.image.length > cfg.maxChars) return json({ error: 'image_too_large', maxChars: cfg.maxChars }, 413, cors);
+
+  const useCache = (env.FORCE_FALLBACK || 'off') === 'off';
+  const key = useCache ? cacheKey(kind, await sha256Hex(body.image)) : null;
+  if (useCache) {
+    const cached = await readCache(env.CACHE, key);
+    if (cached) {
+      log({ api: kind, ms: Date.now() - start, source: 'ai', fallbackReason: null });
+      return json({ version: 1, source: 'ai', ...cached }, 200, { ...cors, 'X-Cache': 'HIT' });
+    }
+  }
+  try {
+    const answer = await askAI(kind, body, env, cfg.timeoutMs);
+    if (useCache) ctx.waitUntil(writeCache(env.CACHE, key, answer));
+    log({ api: kind, ms: Date.now() - start, source: 'ai', fallbackReason: null });
+    return json({ version: 1, source: 'ai', ...answer }, 200, { ...cors, 'X-Cache': useCache ? 'MISS' : 'BYPASS' });
+  } catch (err) {
+    const reason = err.reason || 'ai_error';
+    log({ api: kind, ms: Date.now() - start, source: 'failed', fallbackReason: reason });
+    return json({ error: `${kind}_failed`, reason }, 502, cors);
+  }
 }
 
 // 產生結果。回傳 { data, cache: 'HIT'｜'MISS'｜'BYPASS' }

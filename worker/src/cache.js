@@ -4,7 +4,7 @@
 // KV 壞掉或沒設定時，就當作沒有快取，不影響遊戲。
 
 const TTL_SECONDS = 24 * 60 * 60;
-const VERSION = 'v2'; // v2：改用真的 AI，舊的假 AI 答案作廢 // AI 答案格式改了就換版本，舊的快取自動作廢
+const VERSION = 'v3'; // v3：武器元素改由顏色決定（8 元素），舊的答案作廢。AI 答案格式改了就換版本
 
 export async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text);

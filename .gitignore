@@ -12,3 +12,6 @@ node_modules/
 .claude/settings.local.json
 # haquaso MCP 設定（寫的是自己電腦的路徑）
 .mcp.json
+
+# 測試用照片（可能拍到人，B5-04：照片不存檔、不上傳）
+pic/
