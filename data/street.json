@@ -1,0 +1,1 @@
+{"sceneId":"street","sceneType":"street","theme":{"groundColor":"#777e83","wallColor":"#ddd2bc"},"objects":[{"type":"building","color":"#d8c9ae","quantity":5},{"type":"shop","color":"#329876","quantity":1},{"type":"scooter","color":"#394653","quantity":3},{"type":"traffic_light","color":"#3c4146","quantity":2},{"type":"tree","color":"#598951","quantity":3}]}
