@@ -12,8 +12,10 @@ const TEMPLATE_NAMES = ['night_market', 'city', 'park'];
 const BOT_NAMES = ['小藍 Bot', '阿紫 Bot', '小橘 Bot', '阿綠 Bot', '小黑 Bot'];
 
 export class LocalServer {
-  constructor(roomId, { rules, items }) {
+  constructor(roomId, { rules, items, scoring = null }) {
     this.roomId = roomId; this.rules = rules; this.items = items;
+    this.scoring = scoring;
+    this.combatQueue = Promise.resolve(); this.combatPending = 0; this.combatEvents = new Set();
     this.ch = new RoomBus(roomId); // 跨瀏覽器：Supabase Realtime；離線時退回 BroadcastChannel
     this.ready = this.ch.ready;
     this.ch.onmessage = e => { const m = e.data; if (m?.to === 'server') this._handle(m.from, m.t, m.d || {}); };
@@ -23,7 +25,7 @@ export class LocalServer {
   }
   /** Host page passes the generated world so bots / capsules can move & spawn on it. */
   attachWorld({ world, valid, ground, slots }) { this.worldAccess = { world, valid, ground, slots }; }
-  close() { clearInterval(this._loop); this.ch.close(); }
+  close() { this.closed = true; clearInterval(this._loop); this.ch.close(); }
 
   /* ------------------------------------------------------------ messaging */
   _send(to, t, d) { this.ch.postMessage({ to, t, d }); }
@@ -42,20 +44,21 @@ export class LocalServer {
     const host = from === this.hostId;
     switch (t) {
       case 'join': {
-        if (p) return this._send(from, 'welcome', { id: from, roomId: this.roomId, host });
-        if (this.phase !== 'lobby') return this._send(from, 'reject', { reason: '遊戲已經開始，無法加入' });
-        if (this.players.size >= this.rules.players.max) return this._send(from, 'reject', { reason: `房間已滿（最多 ${this.rules.players.max} 人）` });
-        this._addPlayer(from, String(d.name || '玩家').slice(0, 12));
-        if (!this.hostId) this.hostId = from;
-        this._send(from, 'welcome', { id: from, roomId: this.roomId, host: from === this.hostId });
-        return this._room();
+        if (!this.scoring || p) return this._join(from, d.name);
+        void this.scoring.resolvePlayer(from).then(player => {
+          if (!this.closed) this._join(from, player.nickname, player);
+        }).catch(() => {
+          if (!this.closed) this._send(from, 'reject', { reason: '無法驗證房間玩家身分' });
+        });
+        return;
       }
       case 'leave': return this._leave(from);
-      case 'addBot': if (host && this.phase === 'lobby' && this.players.size < this.rules.players.max) { const id = 'bot_' + (++this.seq); this._addPlayer(id, BOT_NAMES[(this.seq - 1) % BOT_NAMES.length], true); this._room(); } return;
+      case 'addBot': if (!this.scoring && host && this.phase === 'lobby' && this.players.size < this.rules.players.max) { const id = 'bot_' + (++this.seq); this._addPlayer(id, BOT_NAMES[(this.seq - 1) % BOT_NAMES.length], true); this._room(); } return;
       case 'removeBot': if (host && this.phase === 'lobby') { const b = [...this.players.values()].reverse().find(x => x.bot); if (b) { this.players.delete(b.id); this._room(); } } return;
       case 'start':
         if (!host || this.phase !== 'lobby') return;
         if (this.players.size < this.rules.players.min) return this._send(from, 'reject', { reason: `至少需要 ${this.rules.players.min} 人` });
+        if (this.scoring && !this.hasExpectedRoster()) return;
         for (const b of this._bots()) b.scene = structuredClone(DEFAULT_TEMPLATES[TEMPLATE_NAMES[Math.floor(Math.random() * 3)]]);
         return this._setPhase('scenePhoto', this.rules.phaseTimeouts.scenePhoto);
       case 'scenePhoto': if (p && this.phase === 'scenePhoto' && d.spec) { p.scene = d.spec; this._room(); this._advance(); } return;
@@ -72,13 +75,31 @@ export class LocalServer {
         return this._room();
       case 'removeItem': if (p && this.phase === 'itemPhoto') { p.items.splice(d.index | 0, 1); p.ready = false; this._room(); } return;
       case 'ready': if (p && this.phase === 'itemPhoto') { p.ready = d.ready !== false; this._room(); this._advance(); } return;
-      case 'backToLobby': if (host && this.phase === 'result') this._resetToLobby(); return;
+      case 'backToLobby': if (!this.scoring && host && this.phase === 'result') this._resetToLobby(); return;
       case 'input': if (p && this.phase === 'match' && !p.eliminatedAt) { p.pos = d.p; p.yaw = d.yaw; p.g = d.g; } return;
       case 'attack': if (p && this.phase === 'match' && !p.eliminatedAt) this._all('fx', { id: from, kind: d.kind, element: d.element, dir: d.dir }); return;
-      case 'hits': if (p && this.phase === 'match' && !p.eliminatedAt) for (const h of d.hits || []) this._applyHit(p, h.id, h.raw); return;
-      case 'effect': if (p && this.phase === 'match' && !p.eliminatedAt) this._effect(p, d); return;
-      case 'useItem': if (p && this.phase === 'match' && !p.eliminatedAt) this._useItem(p, d.index | 0); return;
+      case 'hits': if (p && this.phase === 'match' && !p.eliminatedAt) for (const h of Array.isArray(d.hits) ? d.hits : []) if (h) this._applyHit(p, h.id, h.raw, h.eventId); return;
+      case 'effect': if (p && this.phase === 'match' && !p.eliminatedAt) this._queueCombat(d.eventId, () => this._effect(p, d)); return;
+      case 'useItem': if (p && this.phase === 'match' && !p.eliminatedAt) this._queueCombat(d.eventId, () => this._useItem(p, d.index | 0, d.eventId)); return;
     }
+  }
+
+  _join(id, name, verified) {
+    const existing = this.players.get(id);
+    if (existing) {
+      if (this.scoring && ['scenePhoto', 'heroSelect', 'itemPhoto', 'countdown'].includes(this.phase)) existing.left = false;
+      return this._send(id, 'welcome', { id, roomId: this.roomId, host: id === this.hostId });
+    }
+    if (this.scoring && !this.scoring.expectedPlayerIds.has(verified?.id)) {
+      return this._send(id, 'reject', { reason: '玩家不在本局參戰名單內' });
+    }
+    if (this.phase !== 'lobby') return this._send(id, 'reject', { reason: '遊戲已經開始，無法加入' });
+    if (this.players.size >= this.rules.players.max) return this._send(id, 'reject', { reason: `房間已滿（最多 ${this.rules.players.max} 人）` });
+    this._addPlayer(id, String(name || '玩家').slice(0, 12));
+    if (verified) this.players.get(id).dbId = verified.id;
+    if (verified?.is_host || (!this.scoring && !this.hostId)) this.hostId = id;
+    this._send(id, 'welcome', { id, roomId: this.roomId, host: id === this.hostId });
+    this._room();
   }
 
   _addPlayer(id, name, bot = false) {
@@ -88,9 +109,9 @@ export class LocalServer {
   _leave(id) {
     const p = this.players.get(id); if (!p) return;
     if (this.phase === 'lobby' || this.phase === 'result') this.players.delete(id);
-    else if (this.phase === 'match') this._eliminate(p, null, 'left');
+    else if (this.phase === 'match') this._depart(p, 'left');
     else p.left = true;
-    if (id === this.hostId) this.hostId = [...this.players.values()].find(x => !x.bot && !x.left)?.id || null;
+    if (!this.scoring && id === this.hostId) this.hostId = [...this.players.values()].find(x => !x.bot && !x.left)?.id || null;
     this._room();
   }
 
@@ -118,33 +139,98 @@ export class LocalServer {
   }
 
   /* ------------------------------------------------------------ match */
+  hasExpectedRoster() {
+    const expected = this.scoring.expectedPlayerIds;
+    const joined = new Set([...this.players.values()].filter(p => !p.left).map(p => p.dbId));
+    return joined.size === expected.size && [...expected].every(id => joined.has(id));
+  }
+
   _startMatch() {
-    const R = this.rules, wa = this.worldAccess, ps = [...this.players.values()].filter(p => !p.left);
+    const ps = [...this.players.values()].filter(p => !p.left);
+    if (!this.scoring) return this._beginMatch(ps);
+    if (this.combatStarting || this.combatFault || !this.hasExpectedRoster()) return;
+    this.combatStarting = true;
+    void this.scoring.initialize(ps.map(p => p.dbId)).then(state => {
+      if (this.closed) return;
+      const startAt = Date.parse(state?.started_at);
+      if (!Number.isFinite(startAt) || !Array.isArray(state?.players)
+          || !ps.every(p => state.players.some(row => row.id === p.dbId))) {
+        throw new Error('正式戰鬥初始化回傳的起始時間或玩家名單不完整');
+      }
+      this._beginMatch(ps, state.players, startAt);
+    }).catch(error => this._scoringError(error));
+  }
+
+  _beginMatch(ps, officialPlayers, startAt = now()) {
+    const R = this.rules, wa = this.worldAccess;
+    this.startAt = startAt;
+    this.endAt = startAt + R.matchSeconds * 1000;
     // ≤4 players → the 4 corners only; 5–6 players also use the two long-edge midpoints
     const slots = [...Array(Math.min(ps.length <= 4 ? 4 : 6, wa?.slots?.length || 6)).keys()].sort(() => Math.random() - .5);
     ps.forEach((p, i) => Object.assign(p, { slot: slots[i % slots.length], hp: R.hp, maxHp: R.hp, eliminatedAt: 0, kills: 0, damageDealt: 0, statuses: [], invulnUntil: now() + R.spawnInvulnerableSeconds * 1000, pos: wa?.slots?.[slots[i % slots.length]] || [4, 0, 20], yaw: 0, g: true, lastSeen: now(), bot: p.bot, ai: { cd: 0, skillCd: 2500 + Math.random() * 3000, wander: null } }));
+    if (officialPlayers) ps.forEach(p => this._applyOfficial(p, officialPlayers.find(row => row.id === p.dbId)));
     const spots = wa?.world?.enemySpots || [];
     const n = Math.max(R.capsules.min, Math.min(R.capsules.max, ps.length * R.capsules.perPlayer));
     this.capsules.clear();
     const idx = [...spots.keys()].sort(() => Math.random() - .5).slice(0, Math.min(n, spots.length));
     idx.forEach((spot, i) => this.capsules.set('cap' + i, { id: 'cap' + i, spot, hp: R.capsules.hp, maxHp: R.capsules.hp, pos: spots[spot], respawnAt: 0, statuses: [] }));
-    this.startAt = now(); this.endAt = this.startAt + R.matchSeconds * 1000;
     this._setPhase('match');
     this._all('matchStart', {
-      startAt: this.startAt, durationMs: R.matchSeconds * 1000, invulnerableMs: R.spawnInvulnerableSeconds * 1000,
+      startAt: this.startAt, endAt: this.endAt, durationMs: R.matchSeconds * 1000,
+      remainingMs: Math.max(0, this.endAt - now()),
+      invulnerableMs: R.spawnInvulnerableSeconds * 1000,
       players: ps.map(p => ({ id: p.id, name: p.name, heroId: p.heroId, slot: p.slot, hp: p.hp, bot: p.bot, items: p.items })),
       capsules: [...this.capsules.values()].map(c => ({ id: c.id, spot: c.spot, hp: c.hp, maxHp: c.maxHp })),
     });
   }
 
   _target(id) { return this.players.get(id) || this.capsules.get(id); }
-  _applyHit(attacker, targetId, raw) {
+  _scoringError(error) {
+    if (this.closed) return;
+    this.combatFault = error;
+    console.error('[scoring]', error);
+    this._all('scoringError', { message: '正式戰績同步失敗，已暫停入帳。' });
+  }
+
+  _queueCombat(eventId, apply) {
+    if (!this.scoring) return apply();
+    if (this.closed || this.combatFault || this.combatSealed || now() >= this.endAt
+      || !this.scoring.validEventId(eventId) || this.combatEvents.has(eventId)) return;
+    this.combatEvents.add(eventId);
+    this.combatPending += 1;
+    this.combatQueue = this.combatQueue.then(() => {
+      if (!this.closed && !this.combatFault) return apply();
+    }).catch(error => {
+      if (error.code === 'PT410') {
+        this._all('scoringError', { message: '已超過正式對戰期限，這筆事件未入帳。' });
+      } else this._scoringError(error);
+    }).finally(() => { this.combatPending -= 1; });
+    return this.combatQueue;
+  }
+
+  async flushScoring() {
+    this.combatSealed = true;
+    await this.combatQueue;
+    if (this.combatFault) throw this.combatFault;
+  }
+
+  _applyOfficial(player, row) {
+    player.hp = row.hp; player.maxHp = row.max_hp;
+    player.damageDealt = row.damage_dealt; player.kills = row.kills;
+    player.eliminatedAt = row.eliminated_at ? Date.parse(row.eliminated_at) : 0;
+    if (player.eliminatedAt) player.survivedMs = Math.max(0, player.eliminatedAt - this.startAt);
+  }
+
+  _applyHit(attacker, targetId, raw, eventId) {
     const t = this._target(targetId), at = now();
+    if (this.scoring && this.phase !== 'match') return;
+    if (!attacker.hp || attacker.eliminatedAt) return;
     if (!t || t === attacker || t.hp <= 0 || t.eliminatedAt) return;
     if (!(raw > 0) || raw > maxRawDamage(attacker.heroId)) return console.warn('[server] rejected hit', attacker.id, raw);
     if (attacker.pos && t.pos && Math.hypot(attacker.pos[0] - t.pos[0], attacker.pos[2] - t.pos[2]) > 14) return; // way out of range
     const dmg = resolveDamage(raw * outgoingMultiplier(attacker, at), t, at);
     if (!dmg) return;
+    if (this.scoring) return this._queueCombat(eventId, () => this._persistHit(attacker, t, dmg, eventId));
     const dealt = Math.min(dmg, t.hp); // overkill does not count toward damageDealt
     t.hp = Math.max(0, t.hp - dmg); attacker.damageDealt = (attacker.damageDealt || 0) + dealt;
     this._all('hit', { from: attacker.id, to: t.id, damage: dealt, hp: t.hp });
@@ -152,24 +238,70 @@ export class LocalServer {
     if (this.players.has(t.id)) { attacker.kills = (attacker.kills || 0) + 1; this._eliminate(t, attacker.id); }
     else this._capsuleDown(t, attacker);
   }
-  _capsuleDown(c, by) {
+  async _persistHit(attacker, t, dmg, eventId) {
+    if (!attacker.hp || attacker.eliminatedAt || !t.hp || t.eliminatedAt) return;
+    const dealt = Math.min(dmg, t.hp);
+    const result = await this.scoring.record(eventId, attacker.dbId, t.dbId ?? null,
+      t.dbId ? dmg : dealt, t.dbId ? 'player' : 'capsule', t.dbId ? null : t.id);
+    this._applyOfficial(attacker, result.attacker);
+    if (result.victim) t.hp = result.victim.hp;
+    else t.hp -= result.actual_damage;
+    this._all('hit', { from: attacker.id, to: t.id, damage: result.actual_damage, hp: t.hp });
+    if (result.is_kill) this._eliminate(t, attacker.id, 'hp', Date.parse(result.victim.eliminated_at));
+    if (result.victim) this._applyOfficial(t, result.victim);
+    else if (t.hp <= 0) await this._capsuleDown(t, attacker);
+  }
+
+  async _capsuleDown(c, by) {
     const R = this.rules.capsules;
     c.respawnAt = R.respawnSeconds ? now() + R.respawnSeconds * 1000 : 0;
     // reward (TODO 規則待定)：50% 回 15 HP，50% 得到一個隨機道具（未滿上限時）
     if (R.drop === 'healOrItem' && by && !by.eliminatedAt) {
-      if (Math.random() < .5 || by.items.length >= this.rules.maxItems) { by.hp = Math.min(by.maxHp, by.hp + 15); this._all('hit', { from: c.id, to: by.id, damage: -15, hp: by.hp }); }
+      if (Math.random() < .5 || by.items.length >= this.rules.maxItems) {
+        await this._heal(by, 15, this.scoring?.eventId(), c.id);
+      }
       else { const it = this.items.items[Math.floor(Math.random() * this.items.items.length)]; by.items.push({ ...it, usesLeft: it.uses || 1, used: false }); this._all('itemUsed', { id: by.id, index: -1, item: null, items: by.items, note: `打倒膠囊，獲得 ${it.name}` }); }
     }
   }
-  _eliminate(p, byId, reason = 'hp') {
+  _depart(p, reason) {
+    if (!this.scoring) return this._eliminate(p, null, reason);
+    if (p.eliminatedAt || p.departurePending) return;
+    p.departurePending = true;
+    const eventId = this.scoring.eventId();
+    return this._queueCombat(eventId, async () => {
+      if (p.eliminatedAt) return;
+      const result = await this.scoring.record(eventId, p.dbId, p.dbId, 0, 'departure');
+      this._eliminate(p, null, reason, Date.parse(result.victim.eliminated_at));
+      this._applyOfficial(p, result.victim);
+    });
+  }
+
+  async _heal(p, amount, eventId, from = p.id) {
+    if (this.scoring) {
+      if (!Number.isInteger(amount) || amount <= 0 || !p.hp || !this.scoring.validEventId(eventId)) return;
+      const result = await this.scoring.record(eventId, p.dbId, p.dbId, amount, 'heal');
+      this._applyOfficial(p, result.attacker);
+      this._all('hit', { from, to: p.id, damage: -result.healed, hp: p.hp });
+    } else {
+      p.hp = Math.min(p.maxHp, p.hp + amount);
+      this._all('hit', { from, to: p.id, damage: -amount, hp: p.hp });
+    }
+  }
+
+  _eliminate(p, byId, reason = 'hp', at = now()) {
     if (p.eliminatedAt) return;
-    p.eliminatedAt = now(); p.hp = 0; p.survivedMs = p.eliminatedAt - this.startAt;
+    p.eliminatedAt = at; p.hp = 0; p.survivedMs = p.eliminatedAt - this.startAt;
     this._all('eliminated', { id: p.id, by: byId, at: p.survivedMs, reason });
   }
   _effect(p, d) {
+    if (this.scoring && p.eliminatedAt) return;
     const at = now();
     if (d.kind === 'shield') p.statuses.push({ kind: 'shield', value: d.value ?? .5, until: at + Math.min(8000, d.ms || 3000) });
-    else if (d.kind === 'heal') { p.hp = Math.min(p.maxHp, p.hp + Math.min(40, d.value || 0)); this._all('hit', { from: p.id, to: p.id, damage: -(d.value || 0), hp: p.hp }); }
+    else if (d.kind === 'heal') {
+      if (this.scoring) return this._heal(p, Math.min(40, d.value || 0), d.eventId);
+      p.hp = Math.min(p.maxHp, p.hp + Math.min(40, d.value || 0));
+      this._all('hit', { from: p.id, to: p.id, damage: -(d.value || 0), hp: p.hp });
+    }
     else if (d.kind === 'slow') for (const id of d.targets || []) { const t = this.players.get(id); if (!t || t.eliminatedAt) continue; if (t.bot) t.statuses.push({ kind: 'slow', value: d.value, until: at + d.ms }); else this._send(id, 'status', { kind: 'slow', value: d.value ?? .55, ms: Math.min(5000, d.ms || 2000) }); }
     else if (d.kind === 'seal') {
       const t = this.players.get(d.target); if (!t) return;
@@ -179,11 +311,15 @@ export class LocalServer {
       this._all('sealed', { from: p.id, target: t.id, item: it.name, items: t.items });
     }
   }
-  _useItem(p, index) {
+  async _useItem(p, index, eventId) {
+    if (this.scoring && (!p.hp || p.eliminatedAt)) return;
     const it = p.items[index], at = now();
     if (!it || it.usesLeft <= 0) return;
     const e = it.effect || {};
-    if (e.kind === 'heal') { p.hp = Math.min(p.maxHp, p.hp + e.value); this._all('hit', { from: p.id, to: p.id, damage: -e.value, hp: p.hp }); }
+    if (e.kind === 'heal') {
+      const heal = this._heal(p, e.value, eventId);
+      if (this.scoring) await heal;
+    }
     else if (e.kind === 'shield' || e.kind === 'damageBoost') p.statuses.push({ kind: e.kind, value: e.value, until: at + e.durationMs });
     else if (e.kind === 'speedBoost') { if (p.bot) p.statuses.push({ kind: 'speedBoost', value: e.value, until: at + e.durationMs }); else this._send(p.id, 'status', { kind: 'speedBoost', value: e.value, ms: e.durationMs }); }
     it.usesLeft--; it.used = true;
@@ -212,7 +348,7 @@ export class LocalServer {
     const ps = [...this.players.values()].filter(p => p.hp !== undefined);
     for (const p of ps) {
       p.statuses = p.statuses.filter(s => t < s.until);
-      if (!p.bot && !p.eliminatedAt && t - p.lastSeen > this.rules.disconnectGraceSeconds * 1000) this._eliminate(p, null, 'disconnected');
+      if (!p.bot && !p.eliminatedAt && t - p.lastSeen > this.rules.disconnectGraceSeconds * 1000) this._depart(p, 'disconnected');
       if (p.bot && !p.eliminatedAt) this._botStep(p, dt, t);
     }
     for (const c of this.capsules.values()) if (c.hp <= 0 && c.respawnAt && t > c.respawnAt) { c.hp = c.maxHp; c.respawnAt = 0; }
@@ -221,6 +357,7 @@ export class LocalServer {
       players: ps.map(p => ({ id: p.id, p: p.pos, yaw: p.yaw, g: p.g, hp: p.hp })),
       capsules: [...this.capsules.values()].map(c => ({ id: c.id, hp: c.hp })),
     });
+    if (this.combatPending || this.combatFault) return;
     const alive = ps.filter(p => !p.eliminatedAt);
     if (alive.length === 0) this._endMatch('allOut');
     else if (alive.length === 1 && ps.length > 1) this._endMatch('lastStanding');

@@ -1,6 +1,7 @@
 import { supabase } from "./supabase-client.js";
-import { initializeGame, destroyGame, getLastSummary } from "./game-adapter.js";
+import { initializeGame, destroyGame, flushCombatScoring } from "./game-adapter.js";
 import { CharacterSelect } from "../ui/CharacterSelect.js";
+import { loadRules, rankPlayers } from "../game/rules.js";
 import { CHARACTERS } from "../characters/config/characterConfig.js";
 
 const statusElement = document.getElementById("status");
@@ -27,9 +28,18 @@ const gameNicknameElement = document.getElementById("game-nickname");
 const gameTimeElement = document.getElementById("game-time");
 const gameContainer = document.getElementById("game");
 const gameNotice = document.getElementById("notice");
+const scoreHp = document.getElementById("hp");
+const scoreHpBar = document.getElementById("score-hp-bar");
+const scoreDamage = document.getElementById("score-damage");
+const scoreKills = document.getElementById("score-kills");
+const scoreRows = document.getElementById("score-rows");
+const scoreSync = document.getElementById("score-sync-status");
+const SCORE_READ_ERROR = "無法讀取正式戰績，將在重新同步後更新。";
 
 const resultScreen = document.getElementById("result-screen");
 const resultRoomCodeElement = document.getElementById("result-room-code");
+const resultStatus = document.getElementById("result-status");
+const retryResultButton = document.getElementById("retry-result");
 const testFinishGameButton = document.getElementById("test-finish-game");
 const finishStatusElement = document.createElement("div");
 finishStatusElement.setAttribute("role", "status");
@@ -39,7 +49,7 @@ retryFinishButton.textContent = "重試結束遊戲";
 retryFinishButton.hidden = true;
 gameScreen.append(finishStatusElement, retryFinishButton);
 
-// 拍照、選角、道具加上 5 分鐘對戰會超過 5 分鐘，所以由房主在對戰結束時呼叫 finish_game；
+// 拍照、選角、道具加上 5 分鐘對戰會超過 5 分鐘，所以由房主在對戰結束時呼叫 finalize_match；
 // 這個時間只是保險：房主斷線時，超過這麼久任何人都可以結束房間。
 const ROOM_SAFETY_MS = 15 * 60 * 1000;
 const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(window.location.hostname);
@@ -53,13 +63,18 @@ let playerCount = 0;
 let roomChannel = null;
 let currentRoomStatus = "waiting";
 let currentStartedAt = null;
+let combatDeadline = 0;
 let currentNickname = null;
 let roomVisit = 0;
 let roomRefreshVersion = 0;
 let playerRefreshVersion = 0;
+let scoreRulesPromise;
+let officialPlayers = new Map();
 let startPending = false;
 let countdownInterval = null;
 let finishPending = false;
+let pendingFinishReason = "TIME_UP";
+let resultRefreshVersion = 0;
 let finishRetryTimeout = null;
 let gameInitialization = null;
 let lobbyPresence = null;           // Supabase Presence: who is in the room and which hero they picked
@@ -214,15 +229,52 @@ async function testConnection() {
     }
 }
 
+function renderLiveScores(rules) {
+    const allPlayers = [...officialPlayers.values()];
+    const me = allPlayers.find(p => p.user_id === currentUserId && p.combat_started_at);
+    scoreHp.textContent = me ? `HP ${me.hp} / ${me.max_hp}` : "HP —";
+    scoreHpBar.max = me?.max_hp ?? 100;
+    scoreHpBar.value = me?.hp ?? 0;
+    scoreDamage.textContent = me?.damage_dealt ?? "—";
+    scoreKills.textContent = me?.kills ?? "—";
+
+    const players = allPlayers.filter(p => p.combat_started_at)
+        .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        .map(p => ({ id: p.id, name: p.nickname, hp: p.hp, maxHp: p.max_hp,
+            damageDealt: p.damage_dealt, kills: p.kills, eliminatedAt: p.eliminated_at ? Date.parse(p.eliminated_at) : 0 }));
+    const rows = document.createDocumentFragment();
+    for (const player of rankPlayers(players, rules)) {
+        const source = officialPlayers.get(player.id);
+        const own = source.user_id === currentUserId;
+        const row = document.createElement("tr");
+        row.classList.toggle("score-self", own);
+        for (const value of [player.rank, source.nickname + (own ? "（你）" : ""),
+            `${player.hp} / ${source.max_hp}`, player.damageDealt, player.kills]) row.insertCell().textContent = value;
+        rows.append(row);
+    }
+    scoreRows.replaceChildren(rows);
+}
+
 async function refreshPlayers(roomId, visit) {
     const version = ++playerRefreshVersion;
-    const { data, error } = await supabase
-        .from("players")
-        .select("nickname, user_id")
-        .eq("room_id", roomId);
+    const playing = currentRoomStatus === "playing";
+    const columns = playing
+        ? "id, user_id, nickname, hp, max_hp, damage_dealt, kills, eliminated_at, combat_started_at"
+        : "nickname, user_id";
+    const { data, error } = await supabase.from("players").select(columns).eq("room_id", roomId);
 
-    if (visit !== roomVisit || version !== playerRefreshVersion) return;
+    if (visit !== roomVisit || version !== playerRefreshVersion || playing !== (currentRoomStatus === "playing")) return;
     if (error) throw error;
+
+    if (playing) {
+        const { rules } = await (scoreRulesPromise ??= loadRules());
+        if (visit !== roomVisit || version !== playerRefreshVersion || currentRoomStatus !== "playing") return;
+        officialPlayers = new Map((data ?? []).map(player => [player.id, player]));
+        const officialStart = Date.parse((data ?? []).find(player => player.combat_started_at)?.combat_started_at);
+        if (Number.isFinite(officialStart)) combatDeadline = officialStart + rules.matchSeconds * 1000;
+        renderLiveScores(rules);
+        if (scoreSync.textContent === SCORE_READ_ERROR) scoreSync.textContent = "";
+    }
 
     const uniquePlayers = new Map();
 
@@ -265,7 +317,10 @@ function subscribeToPlayers(roomId, visit) {
         try {
             await refreshPlayers(roomId, visit);
         } catch (error) {
-            if (visit === roomVisit) setError(error.message);
+            if (visit === roomVisit) {
+                if (currentRoomStatus === "playing") scoreSync.textContent = SCORE_READ_ERROR;
+                else setError(error.message);
+            }
         }
     };
 
@@ -293,6 +348,7 @@ function subscribeToPlayers(roomId, visit) {
             void refresh();
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
             playerSyncElement.textContent = "玩家名單即時同步失敗，名單可能不是最新狀態。";
+            if (currentRoomStatus === "playing") scoreSync.textContent = SCORE_READ_ERROR;
         }
     });
 }
@@ -306,31 +362,54 @@ function showGameScreen() {
     gameNotice.textContent = "正在同步房間地圖…";
 }
 
-function renderResult() {
-    const card = resultScreen.querySelector(".result-card");
-    card.querySelector(".result-table")?.remove();
-    const summary = getLastSummary();
-    const placeholder = card.querySelector("p:last-of-type");
-    if (!summary?.length) return;
-    if (placeholder && !placeholder.querySelector("strong")) placeholder.hidden = true;
+async function renderResult(roomId, visit) {
+    const version = ++resultRefreshVersion;
+    resultScreen.querySelector(".result-table")?.remove();
+    resultStatus.textContent = "正在載入正式戰績…";
+    retryResultButton.hidden = true;
+
+    const { data, error } = await supabase.from("match_logs").select("winner_id, result")
+        .eq("room_id", roomId).maybeSingle();
+    if (visit !== roomVisit || roomId !== currentRoomId || currentRoomStatus !== "finished"
+        || version !== resultRefreshVersion) return;
+
+    if (error || !data) {
+        resultStatus.textContent = error ? "無法載入正式戰績，請重試。" : "這個房間沒有已保存的正式戰績。";
+        retryResultButton.hidden = false;
+        return;
+    }
+    if (!data.result?.scoring_initialized) {
+        resultStatus.textContent = "這局沒有啟用正式計分。";
+        return;
+    }
+
+    const summary = data.result.ranking;
     const table = document.createElement("table");
     table.className = "result-table";
-    const winner = summary[0];
+    const winner = summary.find(player => player.player_id === data.winner_id);
     const caption = document.createElement("caption");
-    caption.textContent = `🏆 ${winner.name}（${heroLabel(winner.heroId)}）`;
+    caption.textContent = winner ? `${winner.nickname} 獲勝` : "第一名並列";
     table.append(caption);
     const head = table.insertRow();
-    for (const t of ["#", "玩家", "角色", "狀態", "擊倒", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
-    for (const r of summary) {
-        const row = table.insertRow();
-        const secs = Math.round((r.downAt || 0) / 1000);
-        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.alive ? `存活 ${Math.ceil(r.hp)} HP` : `淘汰 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, r.kills, Math.round(r.damage)]) row.insertCell().textContent = v;
+    for (const label of ["Rank", "玩家", "HP", "Damage", "Kills"]) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.textContent = label;
+        head.append(th);
     }
-    card.append(table);
+    for (const player of summary) {
+        const row = table.insertRow();
+        const own = player.user_id === currentUserId;
+        row.classList.toggle("score-self", own);
+        for (const value of [player.rank, player.nickname + (own ? "（你）" : ""),
+            `${player.hp} / ${player.max_hp}`, player.damage_dealt, player.kills]) row.insertCell().textContent = value;
+    }
+    resultStatus.textContent = "";
+    resultScreen.querySelector(".result-card").append(table);
 }
 
 function showResultScreen() {
-    renderResult();
+    void renderResult(currentRoomId, roomVisit);
     resultRoomCodeElement.textContent = currentRoomCode;
     lobbyScreen.hidden = true;
     gameScreen.hidden = true;
@@ -351,7 +430,7 @@ function stopCountdown() {
 }
 
 function updateCountdown() {
-    if (Date.now() < currentStartedAt + ROOM_SAFETY_MS) return;
+    if (Date.now() < Math.max(currentStartedAt + ROOM_SAFETY_MS, combatDeadline)) return;
 
     stopCountdown();
     void finishGame(3);
@@ -388,36 +467,74 @@ function handleRoomState(room) {
     updateFinishControls();
 
     if (currentRoomStatus === "playing") {
-        if (gameScreen.hidden) showGameScreen();
+        if (gameScreen.hidden) {
+            showGameScreen();
+            const visit = roomVisit;
+            void refreshPlayers(room.id, visit).catch(() => {
+                if (visit === roomVisit && currentRoomStatus === "playing") scoreSync.textContent = SCORE_READ_ERROR;
+            });
+        }
         startCountdown(room.started_at);
         if (Object.hasOwn(room, "map_data") && !gameInitialization) {
-            const initialization = initializeGame({
-                container: gameContainer,
-                roomId: currentRoomId,
-                roomCode: currentRoomCode,
-                userId: currentUserId,
-                nickname: currentNickname,
-                isHost,
-                mapData: room.map_data,
-                startedAt: room.started_at,
-                heroId: myHeroId,
-                playerIds: [...lobbyPlayers.keys()],
-                onTimer: ms => { showGameTime(ms); },
-                // 對戰結束：房主通知資料庫結束這一局（finish_game 允許房主提前結束），大家一起進結算畫面
-                onMatchOver: () => { if (isHost) setTimeout(() => void finishGame(3), 4000); }
-            });
+            const initialization = new AbortController();
             gameInitialization = initialization;
-            initialization.catch(error => {
-                if (gameInitialization !== initialization) return;
+            const { signal } = initialization;
+            void (async () => {
+                const { data, error } = await supabase.from("players")
+                    .select("id, user_id, combat_started_at")
+                    .eq("room_id", room.id).abortSignal(signal);
+                if (signal.aborted) return;
+                if (error) throw error;
+                const boundRoster = data.filter(p => p.combat_started_at);
+                const roster = boundRoster.length ? boundRoster : data;
+                if (roster.length < 2 || roster.length > 6 || !roster.some(p => p.user_id === currentUserId)) {
+                    throw new Error("無法確認本局的完整玩家名單。");
+                }
+                await initializeGame({
+                    container: gameContainer,
+                    roomId: currentRoomId,
+                    roomCode: currentRoomCode,
+                    userId: currentUserId,
+                    nickname: currentNickname,
+                    isHost,
+                    mapData: room.map_data,
+                    startedAt: room.started_at,
+                    heroId: myHeroId,
+                    playerIds: roster.map(p => p.id),
+                    onTimer: ms => { showGameTime(ms); },
+                    onScoringError: message => { scoreSync.textContent = message; },
+                    onMatchOver: reason => {
+                        const code = { timeUp: "TIME_UP", lastStanding: "LAST_STANDING", allOut: "ALL_OUT" }[reason];
+                        if (isHost && code && currentRoomId === room.id) void finishGame(3, code);
+                    },
+                    onCombatDeadline: deadline => {
+                        if (Number.isFinite(deadline)) combatDeadline = deadline;
+                    }
+                });
+            })().catch(error => {
+                if (gameInitialization !== initialization || signal.aborted) return;
                 gameNotice.hidden = false;
                 gameNotice.textContent = "載入遊戲失敗：" + error.message;
-                console.error(error);
+                if (error.code === "PGRST202") {
+                    gameNotice.append("（" + error.project + " · HTTP " + error.status + " · " + error.code + "）");
+                }
+                const retry = document.createElement("button");
+                retry.type = "button";
+                retry.textContent = "重試載入";
+                retry.addEventListener("click", () => {
+                    if (gameInitialization !== initialization || currentRoomStatus !== "playing") return;
+                    gameInitialization = null;
+                    handleRoomState(room);
+                }, { once: true });
+                gameNotice.append(" ", retry);
             });
         }
         return;
     }
 
+    gameInitialization?.abort();
     gameInitialization = null;
+    combatDeadline = 0;
     destroyGame();
     stopCountdown();
     currentStartedAt = null;
@@ -493,6 +610,12 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     currentRoomId = roomId;
     currentRoomCode = roomCode;
     currentNickname = nickname;
+    officialPlayers.clear();
+    scoreHp.textContent = "HP —";
+    scoreHpBar.value = 0;
+    scoreDamage.textContent = scoreKills.textContent = "—";
+    scoreRows.replaceChildren();
+    scoreSync.textContent = "";
     isHost = hostId === currentUserId;
     playerCount = 0;
     startPending = false;
@@ -690,12 +813,13 @@ async function startGame() {
     }
 }
 
-async function finishGame(deadlineRetries = 0) {
+async function finishGame(deadlineRetries = 0, reason = "TIME_UP") {
     if (!currentRoomId || currentRoomStatus !== "playing" || finishPending || finishRetryTimeout !== null) return;
 
     const targetRoomId = currentRoomId;
     const visit = roomVisit;
     finishPending = true;
+    pendingFinishReason = reason;
     retryFinishButton.hidden = true;
     finishStatusElement.textContent = countdownInterval === null && Number.isFinite(currentStartedAt)
         ? "Time Up · 正在確認遊戲結束…"
@@ -703,10 +827,12 @@ async function finishGame(deadlineRetries = 0) {
     updateFinishControls();
 
     try {
-        const { data, error } = await supabase.rpc("finish_game", { p_room_id: targetRoomId });
+        if (isHost) await flushCombatScoring();
+        if (visit !== roomVisit || currentRoomStatus !== "playing") return;
+        const { data, error } = await supabase.rpc("finalize_match", { p_room_id: targetRoomId, p_reason: reason });
         if (visit !== roomVisit || currentRoomStatus !== "playing") return;
         if (error) throw error;
-        if (data !== true) throw new Error("伺服器未確認遊戲結束。");
+        if (!data?.id) throw new Error("伺服器未確認正式戰績。");
 
         await refreshRoom(targetRoomId, visit);
         if (visit === roomVisit && currentRoomStatus === "playing") {
@@ -719,7 +845,7 @@ async function finishGame(deadlineRetries = 0) {
             // The client clock can reach zero before the database clock.
             finishRetryTimeout = setTimeout(() => {
                 finishRetryTimeout = null;
-                if (visit === roomVisit) void finishGame(deadlineRetries - 1);
+                if (visit === roomVisit) void finishGame(deadlineRetries - 1, reason);
             }, 1000);
             return;
         }
@@ -727,7 +853,7 @@ async function finishGame(deadlineRetries = 0) {
         finishStatusElement.textContent = error.code === "PT409"
             ? "伺服器的遊戲時間尚未結束，請稍後重試。"
             : "無法確認遊戲結束，請重試。" + (error.message ? " " + error.message : "");
-        retryFinishButton.hidden = countdownInterval !== null || !Number.isFinite(currentStartedAt);
+        retryFinishButton.hidden = false;
     } finally {
         if (visit === roomVisit) {
             finishPending = false;
@@ -739,11 +865,13 @@ async function finishGame(deadlineRetries = 0) {
 // TODO: Remove or reconsider early host termination before production.
 testFinishGameButton.textContent = "測試結束（僅供開發）";
 testFinishGameButton.addEventListener("click", () => {
-    if (isLocalDevelopment && isHost) void finishGame();
+    if (isLocalDevelopment && isHost) void finishGame(0, "HOST_TEST");
 });
 retryFinishButton.addEventListener("click", () => {
-    if (!retryFinishButton.hidden) void finishGame();
+    if (!retryFinishButton.hidden) void finishGame(3, pendingFinishReason);
 });
+
+retryResultButton.addEventListener("click", () => { void renderResult(currentRoomId, roomVisit); });
 
 roomCodeInput.addEventListener("input", () => {
     roomCodeInput.value = roomCodeInput.value

@@ -1,15 +1,15 @@
 // index.html 的遊戲畫面：B 的大廳（資料庫 rooms / players）開始遊戲後，在這裡跑完整的多人流程
 //   上傳場景照片 → 選角 → 拍道具 → 倒數 → 對戰 → 結算（和 demo.html 同一套 GameSession / LocalServer）
 // 房主（資料庫的 host）的分頁負責跑 LocalServer，其他人用房間 id 自動連進來；訊息走 Supabase Realtime（net/RoomBus.js）。
-// 對戰結束時呼叫 onMatchOver(summary)，由 game-app.js 的房主呼叫 finish_game，大家一起進入結算畫面。
+// 對戰結束時由房主要求正式結算，各端再讀取相同的 match_logs。
+import { connectScoring } from "./scoring-client.js";
+
 const DEFAULT_MAP = Object.freeze({ template: "night_market", seed: 20261205 });
 const MAP_URL = new URL("../data/templates/night_market.json", import.meta.url);
 const HELP = "WASD / 方向鍵移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能 · 1–3 元素 · Q/R/F 道具";
 const ELEMENTS = ["fire", "water", "wood"];
-const AUTO_START_WAIT_MS = 12000; // 房主最多等其他人連進來這麼久就自動開始（至少要 2 人）
 
 let activeMatch = null;
-let lastSummary = null;
 
 function bindControls(arena, engine, signal, { canAct, useItem }) {
     const bind = (target, type, listener) => target.addEventListener(type, listener, { signal });
@@ -97,15 +97,7 @@ export function initializeGame(options) {
     return match.ready;
 }
 
-/** 把伺服器的 ranking 轉成結算畫面（game-app.js renderResult）用的格式 */
-function toSummary(ranking = [], myId = null) {
-    return ranking.map(p => ({
-        rank: p.rank, id: p.id, isMe: p.id === myId, name: p.name, heroId: p.heroId, alive: p.alive, hp: p.hp,
-        kills: p.kills, damage: p.damageDealt, downAt: p.survivedMs
-    }));
-}
-
-async function loadGame(match, { container, roomId, roomCode, userId, nickname, isHost, mapData, heroId, playerIds = [], onMatchOver, onTimer }) {
+async function loadGame(match, { container, roomId, roomCode, userId, nickname, isHost, mapData, heroId, playerIds = [], onMatchOver, onTimer, onScoringError, onCombatDeadline }) {
     const arena = container.closest(".arena");
     const notice = arena.querySelector("#notice");
     const status = arena.querySelector("#gameplay-status");
@@ -125,6 +117,8 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     ]);
     if (!response.ok) throw new Error(`無法讀取地圖（HTTP ${response.status}）。`);
     const [sceneSpec, { rules, items }] = await Promise.all([response.json(), loadRules()]);
+    if (signal.aborted) return;
+    const scoring = await connectScoring(roomId, userId, playerIds, signal);
     if (signal.aborted) return;
 
     let session = null;
@@ -162,13 +156,13 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     ui.hud.setTimer = ms => { setTimer(ms); onTimer?.(ms); };
 
     session = match.session = new GameSession({
-        engine, ui, rules, items,
+        engine, ui, rules, items, scoring, onScoringError,
         preferredHero: heroId,
+        onCombatDeadline,
         onStatus: event => { if (event.type === "hero") showHero(event.config); },
         onMatchEnd: result => {
-            lastSummary = toSummary(result.ranking, session.me);
             controls.inert = true;
-            onMatchOver?.(lastSummary);
+            onMatchOver?.(result.reason);
         },
         onLeave: () => { ui.toast("等待房主結束這一局…"); }
     });
@@ -184,15 +178,13 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     if (isHost) {
         await session.host(nickname, { code: roomKey });
         if (signal.aborted) return;
-        // 等資料庫名單裡的玩家都連進來再開始；等太久就用已連上的人開始
-        const expected = new Set(playerIds).size || 2;
-        const deadline = Date.now() + AUTO_START_WAIT_MS;
         const tryStart = () => {
-            if (signal.aborted || (session.phase && session.phase !== "lobby")) return;
-            const joined = session.room?.players.length ?? 0;
-            if (joined >= expected || (Date.now() > deadline && joined >= 2)) session.send("start");
-            else match.timers.push(setTimeout(tryStart, 500));
+            if (signal.aborted || session.server?.phase !== "lobby") { clearInterval(rosterTimer); return; }
+            if (session.server?.hasExpectedRoster()) session.send("start");
+            else status.textContent = "等待房間名單內的所有玩家驗證身分…";
         };
+        const rosterTimer = setInterval(tryStart, 500);
+        match.timers.push(rosterTimer);
         tryStart();
     } else {
         await session.join(roomKey, nickname, { retryMs: 30000 });
@@ -207,8 +199,9 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     notice.hidden = true;
 }
 
-/** Summary of the most recent match (kept after the game is destroyed, for the result screen). */
-export function getLastSummary() { return lastSummary; }
+export function flushCombatScoring() {
+    return activeMatch?.session?.server?.flushScoring();
+}
 
 export function destroyGame() {
     if (!activeMatch) return;

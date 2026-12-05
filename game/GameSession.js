@@ -17,8 +17,9 @@ export class GameSession {
    * @param onMatchEnd    對戰結束時呼叫（拿到 ranking），index.html 用來通知資料庫
    * @param onLeave       按「離開」時呼叫；沒給就重新整理頁面（demo.html 的行為）
    */
-  constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null }) {
+  constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null, scoring = null, onScoringError = null, onCombatDeadline = null }) {
     this.engine = engine; this.ui = ui; this.rules = rules; this.itemTable = items; this.onStatus = onStatus;
+    this.scoring = scoring; this.onScoringError = onScoringError; this.onCombatDeadline = onCombatDeadline;
     this.preferredHero = preferredHero; this.onMatchEndCb = onMatchEnd; this.onLeave = onLeave;
     this.active = false; this.room = null; this.phase = null; this.me = null; this.names = new Map();
     this.picker = new CharacterSelect({
@@ -30,7 +31,7 @@ export class GameSession {
 
   /* ------------------------------------------------------------ joining */
   async host(name, { bots = 0, code = newRoomCode() } = {}) {
-    this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable });
+    this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable, scoring: this.scoring });
     await this._connect(code, name);
     for (let i = 0; i < bots; i++) this.net.send('addBot');
     return code;
@@ -44,12 +45,13 @@ export class GameSession {
     }
   }
   async _connect(code, name) {
-    const net = this.net = new LocalClient(code);
+    const net = this.net = new LocalClient(code, this.scoring?.clientId);
     const on = (t, fn) => net.on(t, fn.bind(this));
     on('room', this._onRoom); on('scene', this._onScene); on('matchStart', this._onMatchStart);
     on('state', this._onState); on('fx', this._onFx); on('hit', this._onHit); on('status', this._onStatus);
     on('eliminated', this._onEliminated); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
     on('matchEnd', this._onMatchEnd); on('reject', d => this.ui.toast(d.reason));
+    on('scoringError', d => { this.ui.toast(d.message); this.onScoringError?.(d.message); });
     try { const w = await net.join(name); this.me = w.id; }
     catch (err) { net.close(); this.net = null; this.server?.close(); this.server = null; throw err; }
     this.active = true; this.name = name;
@@ -82,15 +84,17 @@ export class GameSession {
     const it = this.itemTable.items[Math.floor(Math.random() * this.itemTable.items.length)];
     this.send('itemPhoto', { colors: it.match.colors.slice(0, 1), features: it.match.features.slice(0, 1) });
   }
-  useItem(i) { if (this.phase === 'match' && this.alive) this.send('useItem', { index: i }); }
+  useItem(i) {
+    if (this.phase === 'match' && this.alive) this.send('useItem', { index: i, eventId: this.scoring?.eventId() });
+  }
   get isHost() { return this.room?.hostId === this.me; }
   get mePlayer() { return this.room?.players.find(p => p.id === this.me); }
 
   /* ------------------------------------------------------------ engine events (local actions → server) */
   onEngineEvent(e) {
     if (!this.active || this.phase !== 'match' || !this.alive) return;
-    if (e.type === 'netHits') this.send('hits', { hits: e.hits.map(h => ({ id: h.id, raw: h.raw, element: h.element })) });
-    else if (e.type === 'netEffect') this.send('effect', e);
+    if (e.type === 'netHits') this.send('hits', { hits: e.hits.map(h => ({ id: h.id, raw: h.raw, element: h.element, eventId: this.scoring?.eventId() })) });
+    else if (e.type === 'netEffect') this.send('effect', { ...e, eventId: this.scoring?.eventId() });
     else if (e.type === 'attack') this.send('attack', { kind: e.element ? 'element' : 'attack', element: e.element, dir: e.direction });
     else if (e.type === 'skill' && e.ready === true) this.send('attack', { kind: 'skill', dir: this.engine.facing.toArray() });
   }
@@ -109,7 +113,9 @@ export class GameSession {
     else if (this.picker.isOpen) this.picker.close();
     if (phase === 'itemPhoto') this.engine.inputs.setEnabled(false);
   }
-  _render() { this.ui.renderPhase(this); }
+  _render() {
+    if (!this.scoring || this.phase !== 'result') this.ui.renderPhase(this);
+  }
 
   _onScene({ specs, seed }) {
     const world = this.world = generateWorld(specs, seed);
@@ -122,6 +128,11 @@ export class GameSession {
   _clearPlayers() { for (const id of [...this.engine.players.keys()]) this.engine.removePlayer(id); this.engine.localId = null; }
 
   _onMatchStart(m) {
+    if (this.scoring && this.combatStartAt === m.startAt) return;
+    if (this.scoring) {
+      this.combatStartAt = m.startAt;
+      this.onCombatDeadline?.(m.endAt);
+    }
     const E = this.engine;
     this._clearPlayers();
     E.statuses = []; E.spectate(null); E.lastAttack = E.lastSkill = -Infinity;
@@ -138,10 +149,12 @@ export class GameSession {
     }
     const me = m.players.find(p => p.id === this.me);
     this.myItems = me?.items || [];
-    this.endAt = performance.now() + m.durationMs;
+    const remainingMs = m.remainingMs ?? m.durationMs;
+    this.endAt = performance.now() + remainingMs;
     E.inputs.setEnabled(true);
     this.ui.hideOverlay();
-    this.ui.hud.show({ items: this.myItems, hp: 100, heroId: me?.heroId });
+    this.ui.hud.show({ items: this.myItems, hp: me?.hp ?? 100, heroId: me?.heroId });
+    this.ui.hud.setTimer(remainingMs);
     this.ui.hud.setAlive(this.aliveIds.size, this.total);
     this.ui.hud.center('開始！', 1200);
     if (m.invulnerableMs) this.ui.hud.toast(`出生保護 ${Math.round(m.invulnerableMs / 1000)} 秒`);
@@ -201,7 +214,7 @@ export class GameSession {
   _onMatchEnd(d) {
     clearInterval(this._sendTimer); this.alive = false;
     this.engine.inputs.setEnabled(false);
-    this.result = d;
+    if (!this.scoring) this.result = d;
     this.ui.hud.hide();
     this._render();
     this.onMatchEndCb?.(d);

@@ -14,9 +14,9 @@ export class NetClient {
 const uid = () => Math.random().toString(36).slice(2, 8);
 
 export class LocalClient extends NetClient {
-  constructor(roomId) {
+  constructor(roomId, clientId) {
     super();
-    this.roomId = roomId; this.cid = 'c_' + uid();
+    this.roomId = roomId; this.cid = clientId ?? ('c_' + uid());
     this.ch = new RoomBus(roomId);
     this.ch.onmessage = e => { const m = e.data; if (m?.to === this.cid || m?.to === '*') this._dispatch(m.t, m.d); };
     this._unload = () => this.send('leave', {});

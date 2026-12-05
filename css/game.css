@@ -127,3 +127,29 @@
 .result-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 14px; }
 .result-table caption { font-size: 18px; font-weight: 700; padding: 8px 0; color: #ffe6a6; }
 .result-table th, .result-table td { padding: 6px; border-bottom: 1px solid #2c4a5e; text-align: left; }
+
+.score-panel {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+    gap: 12px;
+    align-items: start;
+    padding: 10px 14px;
+}
+
+.score-self-panel {
+    display: grid;
+    gap: 6px;
+    align-content: start;
+}
+
+.arena .score-self-panel #hp { margin-inline-start: 0; }
+.score-self-panel progress { width: 100%; height: 12px; accent-color: #68e7ac; }
+.live-scoreboard { overflow-x: auto; }
+.live-scoreboard .result-table { margin: 0; }
+.live-scoreboard caption { padding: 0 0 4px; }
+.live-scoreboard .score-self { color: #8ef1c4; }
+#score-sync-status { color: #ffcc8a; }
+
+@media (max-width: 640px) {
+    .score-panel { grid-template-columns: 1fr; }
+}

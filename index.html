@@ -86,8 +86,23 @@
         <section class="arena" aria-label="遊戲區域">
             <header class="arena-header">
                 <strong id="zone">霓虹夜市</strong>
-                <div class="arena-hero"><span id="heroName">角色</span> <strong id="hp">HP 100</strong></div>
+                <div class="arena-hero"><span id="heroName">角色</span></div>
             </header>
+            <section class="score-panel" aria-label="即時戰績">
+                <div class="score-self-panel">
+                    <strong id="hp">HP —</strong>
+                    <progress id="score-hp-bar" max="100" value="0" aria-label="目前血量"></progress>
+                    <div>Damage <strong id="score-damage">—</strong> · Kills <strong id="score-kills">—</strong></div>
+                    <small id="score-sync-status" role="status"></small>
+                </div>
+                <div class="live-scoreboard">
+                    <table class="result-table">
+                        <caption>即時排行榜</caption>
+                        <thead><tr><th scope="col">Rank</th><th scope="col">玩家</th><th scope="col">HP</th><th scope="col">Damage</th><th scope="col">Kills</th></tr></thead>
+                        <tbody id="score-rows"></tbody>
+                    </table>
+                </div>
+            </section>
             <section id="game" aria-label="Three.js 遊戲畫面">
                 <div id="notice" role="status">正在載入遊戲場景…</div>
             </section>
@@ -124,7 +139,8 @@
         <section class="result-card">
             <h1>遊戲結束</h1>
             <p>房間 <strong id="result-room-code">---</strong></p>
-            <p>戰績與勝負計算尚未實作</p>
+            <p id="result-status" role="status"></p>
+            <button id="retry-result" type="button" hidden>重試載入戰績</button>
         </section>
     </main>
 
