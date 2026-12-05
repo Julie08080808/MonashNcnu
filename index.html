@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Glitch Street - Multiplayer Lobby</title>
+    <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+    <main class="lobby">
+        <h1>Glitch Street</h1>
+
+        <section class="connection-card" aria-live="polite">
+            <span class="label">Supabase 連線狀態</span>
+            <p id="status" class="status">Connecting...</p>
+        </section>
+
+        <section class="lobby-card">
+            <label for="nickname">玩家暱稱</label>
+            <input id="nickname" type="text" maxlength="20" autocomplete="nickname" placeholder="輸入暱稱">
+
+            <div class="actions">
+                <button id="create-room" type="button">Create Room</button>
+
+                <div class="join-row">
+                    <input id="room-code" type="text" maxlength="6" autocomplete="off" placeholder="六碼房號">
+                    <button id="join-room" type="button">Join Room</button>
+                </div>
+            </div>
+
+            <p id="error-message" class="error" role="alert"></p>
+
+            <div class="room-info">
+                <span class="label">目前房號</span>
+                <strong id="current-room">尚未加入房間</strong>
+            </div>
+
+            <div class="players-section">
+                <h2>玩家名單</h2>
+                <ul id="player-list">
+                    <li class="empty">尚無玩家</li>
+                </ul>
+            </div>
+        </section>
+    </main>
+
+    <script type="module" src="./js/app.js"></script>
+</body>
+</html>
