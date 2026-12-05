@@ -19,3 +19,6 @@ pic/
 # Local temporary testing files（組員）
 /tests/
 !.env.example
+
+# 角色模型原始下載包（61MB，只需要 assets/models/mannequin.glb）
+assets/models/Universal Animation Library*/

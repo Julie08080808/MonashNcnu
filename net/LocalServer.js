@@ -1,6 +1,8 @@
 // 假伺服器（LocalServer）：在房主的分頁裡執行，完整模擬 C 的後端行為，讓 A 不用等後端就能測整個流程。
 // 其他玩家透過 RoomBus（Supabase Realtime，跨瀏覽器／裝置）連進來；也可以加 Bot 補人數。規則來自 data/rules.json（game/rules.js）。
 // C 實作正式後端時，可以把這個檔案當成「規格的可執行版本」。
+import { BUILDING_HP, BUILDING_REACH, buildingRect, isBuilding, distToRect } from '../game/buildingRules.js';
+import { PROP_TYPES, PROP_KINDS, PROP_COUNT, PICKUP_RANGE_SERVER } from '../game/propTypes.js';
 import { ROSTER, getCharacterConfig, DEFAULT_CHARACTER, CHARACTERS } from '../characters/config/characterConfig.js';
 import { resolveDamage, outgoingMultiplier, maxRawDamage, matchItem, rankPlayers } from '../game/rules.js';
 import { DEFAULT_TEMPLATES } from '../engine/world-generator.js';
@@ -41,6 +43,7 @@ export class LocalServer {
     if (p) p.lastSeen = now();
     const host = from === this.hostId;
     switch (t) {
+      case 'ping': this._send(from, 'pong', { ts: d.ts }); return; // 延遲小工具：原封不動回給對方
       case 'join': {
         if (p) return this._send(from, 'welcome', { id: from, roomId: this.roomId, host });
         if (this.phase !== 'lobby') return this._send(from, 'reject', { reason: '遊戲已經開始，無法加入' });
@@ -56,8 +59,10 @@ export class LocalServer {
       case 'start':
         if (!host || this.phase !== 'lobby') return;
         if (this.players.size < this.rules.players.min) return this._send(from, 'reject', { reason: `至少需要 ${this.rules.players.min} 人` });
-        for (const b of this._bots()) b.scene = structuredClone(DEFAULT_TEMPLATES[TEMPLATE_NAMES[Math.floor(Math.random() * 3)]]);
-        return this._setPhase('scenePhoto', this.rules.phaseTimeouts.scenePhoto);
+        // 已拿掉「上傳場景照片」步驟：所有人固定用霓虹夜市地圖，直接進入選角色。
+        // （想恢復：把下面兩行換回 for (const b of this._bots()) b.scene = …；return this._setPhase('scenePhoto', …)）
+        this.phase = 'scenePhoto';
+        return this._advance(true);
       case 'scenePhoto': if (p && this.phase === 'scenePhoto' && d.spec) { p.scene = d.spec; this._room(); this._advance(); } return;
       case 'pickHero':
         if (p && this.phase === 'heroSelect' && CHARACTERS[d.heroId]) {
@@ -77,6 +82,9 @@ export class LocalServer {
       case 'attack': if (p && this.phase === 'match' && !p.eliminatedAt) this._all('fx', { id: from, kind: d.kind, element: d.element, dir: d.dir }); return;
       case 'hits': if (p && this.phase === 'match' && !p.eliminatedAt) for (const h of d.hits || []) this._applyHit(p, h.id, h.raw); return;
       case 'effect': if (p && this.phase === 'match' && !p.eliminatedAt) this._effect(p, d); return;
+      case 'pickup': if (p && this.phase === 'match' && !p.eliminatedAt) this._pickup(p, d.id); return;
+      case 'drop': if (p && this.phase === 'match') this._dropProp(p); return;
+      case 'propSwing': if (p && this.phase === 'match' && !p.eliminatedAt) this._propSwing(p, d); return;
       case 'useItem': if (p && this.phase === 'match' && !p.eliminatedAt) this._useItem(p, d.index | 0); return;
     }
   }
@@ -135,6 +143,56 @@ export class LocalServer {
       players: ps.map(p => ({ id: p.id, name: p.name, heroId: p.heroId, slot: p.slot, hp: p.hp, bot: p.bot, items: p.items })),
       capsules: [...this.capsules.values()].map(c => ({ id: c.id, spot: c.spot, hp: c.hp, maxHp: c.maxHp })),
     });
+    this._spawnProps();
+  }
+
+  /* ------------------------------------------------------------ 可撿起的場景道具（椅子、木箱…） */
+  _propsPayload() { return { props: [...(this.props || [])].map(o => ({ id: o.id, kind: o.kind, pos: o.pos, held: o.held, dur: o.dur })) }; }
+  _sendProps() { this._all('props', this._propsPayload()); }
+  _spawnProps() {
+    this.props = [];
+    this.buildings = new Map((this.worldAccess?.world?.objects || []).filter(isBuilding).map(b => [b.id, { id: b.id, hp: BUILDING_HP, rect: buildingRect(b) }]));
+    for (const p of this.players.values()) p.held = null;
+    const wa = this.worldAccess; if (!wa?.world?.worldSize) return this._sendProps();
+    const { width, depth } = wa.world.worldSize;
+    for (let i = 0, tries = 0; this.props.length < PROP_COUNT && tries < 400; tries++) {
+      const x = 4 + Math.random() * (width - 8), z = 4 + Math.random() * (depth - 8);
+      if (!wa.valid(x, z, .7) || this.props.some(o => Math.hypot(o.pos[0] - x, o.pos[2] - z) < 5)) continue;
+      const kind = PROP_KINDS[i++ % PROP_KINDS.length];
+      this.props.push({ id: 'prop' + this.props.length, kind, pos: [x, wa.ground(x, z), z], held: null, dur: PROP_TYPES[kind].uses });
+    }
+    this._sendProps();
+  }
+  /** 道具揮到建築：伺服器自己算傷害（不信任客戶端的數字），並檢查距離。 */
+  _hitBuildings(p, prop, ids) {
+    if (!Array.isArray(ids) || !p.pos || !this.buildings) return;
+    const type = PROP_TYPES[prop.kind], cfg = CHARACTERS[p.heroId] ? getCharacterConfig(p.heroId) : null;
+    const dmg = Math.round((cfg?.combat?.damage ?? 20) * type.damageMul);
+    for (const id of ids.slice(0, 3)) {
+      const b = this.buildings.get(id);
+      if (!b || b.hp <= 0 || distToRect(b.rect, p.pos[0], p.pos[2]) > type.range + BUILDING_REACH) continue;
+      b.hp = Math.max(0, b.hp - dmg);
+      this._all('building', { id, hp: b.hp, max: BUILDING_HP, by: p.id });
+    }
+  }
+  _pickup(p, id) {
+    if (p.held) return;
+    const o = (this.props || []).find(q => q.id === id);
+    if (!o || o.held || !p.pos) return;
+    if (Math.hypot(o.pos[0] - p.pos[0], o.pos[2] - p.pos[2]) > PICKUP_RANGE_SERVER) return;
+    o.held = p.id; p.held = o.id; this._sendProps();
+  }
+  _dropProp(p) {
+    const o = (this.props || []).find(q => q.id === p.held);
+    p.held = null; if (!o) return;
+    o.held = null; if (p.pos) o.pos = [p.pos[0], p.pos[1], p.pos[2]];
+    this._sendProps();
+  }
+  _propSwing(p, d = {}) {
+    const o = (this.props || []).find(q => q.id === p.held); if (!o) return;
+    this._hitBuildings(p, o, d.b);
+    if (--o.dur <= 0) { this.props = this.props.filter(q => q !== o); p.held = null; }
+    this._sendProps();
   }
 
   _target(id) { return this.players.get(id) || this.capsules.get(id); }
@@ -163,6 +221,7 @@ export class LocalServer {
   }
   _eliminate(p, byId, reason = 'hp') {
     if (p.eliminatedAt) return;
+    this._dropProp(p);
     p.eliminatedAt = now(); p.hp = 0; p.survivedMs = p.eliminatedAt - this.startAt;
     this._all('eliminated', { id: p.id, by: byId, at: p.survivedMs, reason });
   }

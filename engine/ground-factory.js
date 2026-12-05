@@ -106,7 +106,7 @@ function puddleMat() { return _puddle ||= new THREE.MeshStandardMaterial({ color
 // Huge dark apron around the playable world so the camera never shows the void.
 export function buildApron(width, depth) {
   const g = new THREE.Group(); g.userData = { batch: 'none' };
-  const m = new THREE.Mesh(rectGeo(-60, -60, width + 120, depth + 120, -.02), M.ground('asphalt', '#7a7f90', .6));
+  const m = new THREE.Mesh(rectGeo(-260, -260, width + 520, depth + 520, -.02), M.ground('asphalt', '#7a7f90', .6));
   m.receiveShadow = true; g.add(m);
   return g;
 }

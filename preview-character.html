@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>角色預覽（第 1 階段）</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1f2a; color: #fff; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #view { position: fixed; inset: 0; }
+  #panel { position: fixed; left: 10px; top: 10px; bottom: 10px; width: 210px; overflow-y: auto; background: rgba(0,0,0,.55); border-radius: 10px; padding: 10px; }
+  #panel h3 { margin: 8px 0 4px; font-size: 13px; color: #9ad; }
+  button { display: block; width: 100%; margin: 2px 0; padding: 5px 8px; text-align: left; background: #2c3446; color: #fff; border: 1px solid #44506a; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #3a4660; }
+  button.on { background: #2b7a4b; border-color: #5c5; }
+  #msg { position: fixed; right: 10px; bottom: 10px; background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 6px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="panel">
+  <b>寫實人形模特兒</b>
+  <h3>動作（點一下播放）</h3>
+  <div id="anims">載入中…</div>
+</div>
+<div id="msg">滑鼠左鍵拖曳＝轉視角，滾輪＝縮放</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { applyOutfit } from './characters/core/Outfit.js';
+import { getCharacterConfig } from './characters/config/characterConfig.js';
+
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b1f2a);
+scene.fog = new THREE.Fog(0x1b1f2a, 12, 30);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+camera.position.set(2.2, 1.6, 3.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.95, 0);
+controls.enableDamping = true;
+
+const sun = new THREE.DirectionalLight(0xffe2b8, 2.2);
+sun.position.set(3, 5, 2); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 });
+scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: 0x39425a, roughness: .9 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+scene.add(new THREE.GridHelper(12, 24, 0x55608a, 0x2f3750));
+
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+let mixer, actions = {}, current = null;
+const animBox = document.getElementById('anims');
+const msg = document.getElementById('msg');
+
+function play(name) {
+  const next = actions[name]; if (!next) return;
+  if (current && current !== next) current.fadeOut(0.2);
+  next.reset().fadeIn(0.2).play();
+  current = next;
+  for (const b of animBox.children) b.classList.toggle('on', b.dataset.name === name);
+}
+
+new GLTFLoader().load('./assets/models/mannequin.glb', gltf => {
+  const model = gltf.scene;
+  const outfit = getCharacterConfig().model.outfit; if (outfit) applyOutfit(model, outfit);
+  model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  scene.add(model);
+  mixer = new THREE.AnimationMixer(model);
+  animBox.textContent = '';
+  for (const clip of gltf.animations) {
+    actions[clip.name] = mixer.clipAction(clip);
+    const b = document.createElement('button');
+    b.textContent = clip.name.replace(/_Loop$/, '').replace(/_/g, ' ');
+    b.dataset.name = clip.name;
+    b.onclick = () => play(clip.name);
+    animBox.appendChild(b);
+  }
+  play('Idle_Loop');
+  msg.textContent = `已載入：${gltf.animations.length} 個動作。滑鼠左鍵拖曳＝轉視角，滾輪＝縮放`;
+}, undefined, err => { animBox.textContent = '載入失敗：' + (err.message || err); console.error(err); });
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  mixer?.update(clock.getDelta());
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

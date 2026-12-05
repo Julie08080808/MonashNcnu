@@ -11,11 +11,19 @@ export const STAT_KEYS = ['attack', 'defense', 'speed', 'range', 'control'];
 export const STAT_LABELS = { attack: '攻擊', defense: '防禦', speed: '速度', range: '射程', control: '控制' };
 
 /* ------------------------------------------------------------------ shared defaults */
+// 寫實人形模特兒（Quaternius Universal Animation Library，CC0）。
+// true＝6 個角色都用這個身體；false＝回到原本程式拼出來的 Q 版小人（一秒切回）。
+const USE_MANNEQUIN = true;
+const MANNEQUIN_GLB = 'assets/models/mannequin.glb';
+
 const BASE = {
   model: {
     builder: 'chibi',
-    glb: null,                 // e.g. 'assets/models/characters/aero.glb' — upgrades the procedural model
-    scale: 1, height: 1.7, yawOffset: 0, handBone: 'hand_R',
+    glb: USE_MANNEQUIN ? MANNEQUIN_GLB : null, // 載入成功就取代程式拼的小人；失敗會自動留著小人
+    scale: 1, height: 1.7, yawOffset: 0, handBone: USE_MANNEQUIN ? 'hand_r' : 'hand_R',
+    // 幫模特兒穿衣服（依部位上色）。設成 null 就用模型原本的橘色。
+    hideWeapon: USE_MANNEQUIN,   // true＝手上不拿法杖、拳套、弓等（空手；之後會拿撿起來的物品）
+    outfit: USE_MANNEQUIN ? { skin: '#d9a982', top: '#2f4a6b', pants: '#2b2d33', shoes: '#15161a', joints: '#2b2d33' } : null,
   },
   movement: {
     acceleration: 26, deceleration: 32, airControl: .55, turnSpeed: 13,
@@ -23,11 +31,15 @@ const BASE = {
   },
   collision: { radius: .32, height: 1.6 },
   hp: 100,
-  animations: {
+  // 遊戲狀態 → 模型裡的動作名稱（模特兒的名稱見 preview-character.html）
+  animations: USE_MANNEQUIN ? {
+    IDLE: 'Idle_Loop', WALK: 'Walk_Loop', RUN: 'Jog_Fwd_Loop', JUMP: 'Jump_Start', FALL: 'Jump_Loop',
+    ATTACK: 'Punch_Jab', SKILL: 'Spell_Simple_Shoot', HIT: 'Hit_Chest', DEATH: 'Death01',
+  } : {
     IDLE: 'Idle', WALK: 'Walk', RUN: 'Run', JUMP: 'Jump', FALL: 'Fall',
     ATTACK: 'Attack', SKILL: 'Skill', HIT: 'Hit', DEATH: 'Death',
   },
-  crossfade: .18,
+  crossfade: .1,   // 動畫切換的漸變秒數：越小反應越快（原本 .18）
   runThreshold: .62,
 };
 

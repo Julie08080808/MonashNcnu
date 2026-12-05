@@ -173,6 +173,30 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
         onLeave: () => { ui.toast("等待房主結束這一局…"); }
     });
 
+    // 延遲小工具：右下角顯示到房主的來回時間（ms），綠＜80、黃＜200、紅≥200
+    const pingBox = document.createElement("div");
+    pingBox.className = "ping-box";
+    pingBox.style.cssText = "position:absolute;right:8px;bottom:8px;z-index:50;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,.55);font:12px monospace;color:#fff;pointer-events:none";
+    container.appendChild(pingBox);
+    let frames = 0; engine.frameHooks.push(() => { frames++; });  // 數每秒畫了幾幀（FPS）
+    match.pingBox = pingBox;
+    match.timers.push(setInterval(() => {
+        const rtt = session?.net?.rtt, fps = frames; frames = 0;
+        pingBox.textContent = `${rtt == null ? "延遲 --" : `延遲 ${rtt} ms`} · ${fps} FPS`;
+        // 顏色看比較差的那個：FPS 低＝畫面卡；延遲高＝連線慢
+        const bad = (rtt != null && rtt >= 200) || fps < 25, mid = (rtt != null && rtt >= 80) || fps < 45;
+        pingBox.style.color = bad ? "#f66" : mid ? "#fd4" : "#6f6";
+    }, 1000));
+
+    // 手機：第一次點畫面時，要求全螢幕並鎖定橫向（Android Chrome 有效；iPhone Safari 不支援，只會看到「請橫過來」的提示）
+    if (matchMedia("(pointer: coarse)").matches) {
+        container.addEventListener("pointerdown", () => {
+            if (document.fullscreenElement) return;
+            document.documentElement.requestFullscreen?.({ navigationUI: "hide" })
+                .then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+        }, { once: true, signal });
+    }
+
     // 手機：點 HUD 的道具格就能使用
     container.addEventListener("click", event => {
         const slot = event.target.closest?.(".hud-items .slot");
@@ -199,6 +223,14 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     }
     if (signal.aborted) return;
 
+    // 可撿起的場景道具（椅子、木箱…）：撿起後普攻變成揮道具
+    const { PropSystem } = await import("../systems/PropSystem.js");
+    if (signal.aborted) return;
+    const { BuildingSystem } = await import("../systems/BuildingSystem.js");
+    if (signal.aborted) return;
+    match.buildings = new BuildingSystem({ engine, session, signal });  // 要在道具之前建立：揮道具時會問它打到哪些建築
+    match.props = new PropSystem({ engine, session, container, signal });
+
     bindControls(arena, engine, signal, {
         canAct: () => session.phase === "match" && session.alive,
         useItem: i => session.useItem(i)
@@ -220,4 +252,5 @@ export function destroyGame() {
     match.ui?.dispose();
     if (match.controls) match.controls.inert = true;
     match.engine?.destroy();
+    match.pingBox?.remove();
 }

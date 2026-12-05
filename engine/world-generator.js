@@ -473,26 +473,28 @@ function backdrop(site, width, rand) {
 
 /* ------------------------------------------------------------------ collision helpers shared with the engine */
 export function buildCollision(world) {
-  const cell = 4, grid = new Map(), rects = [];
+  const cell = 4, grid = new Map(), rects = [], owner = [], dead = new Set(); // owner[i]＝這個矩形屬於哪個物件；dead＝被打壞的物件 id
   for (const o of world.objects || []) {
     if (!o.solid) continue;
     const list = o.colliders || [[o.position[0], o.position[2], o.size?.[0] || 0, o.size?.[2] || 0]];
-    for (const [cx, cz, w, d] of list) if (w > 0 && d > 0) rects.push([cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2]);
+    for (const [cx, cz, w, d] of list) if (w > 0 && d > 0) { rects.push([cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2]); owner.push(o.id); }
   }
   rects.forEach((r, i) => {
     for (let gx = Math.floor(r[0] / cell); gx <= Math.floor(r[2] / cell); gx++)
       for (let gz = Math.floor(r[1] / cell); gz <= Math.floor(r[3] / cell); gz++) { const k = gx + ',' + gz; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); }
   });
   const { width, depth } = world.worldSize;
-  return (x, z, r = .37) => {
+  const valid = (x, z, r = .37) => {
     if (x < r || z < r || x > width - r || z > depth - r) return false;
     for (let gx = Math.floor((x - r) / cell); gx <= Math.floor((x + r) / cell); gx++)
       for (let gz = Math.floor((z - r) / cell); gz <= Math.floor((z + r) / cell); gz++) {
         const ids = grid.get(gx + ',' + gz); if (!ids) continue;
-        for (const i of ids) { const q = rects[i]; if (x > q[0] - r && x < q[2] + r && z > q[1] - r && z < q[3] + r) return false; }
+        for (const i of ids) { if (dead.size && dead.has(owner[i])) continue; const q = rects[i]; if (x > q[0] - r && x < q[2] + r && z > q[1] - r && z < q[3] + r) return false; }
       }
     return true;
   };
+  valid.destroy = id => dead.add(id); // 建築被打壞後，這塊地變成可以走過去
+  return valid;
 }
 export function checkConnectivity(world, valid = buildCollision(world)) {
   const step = .5, { width, depth } = world.worldSize, W = Math.ceil(width / step), D = Math.ceil(depth / step);

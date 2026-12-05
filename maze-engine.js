@@ -12,12 +12,23 @@ import { generateWorld, normalizeSceneSpec, buildCollision, checkConnectivity, D
 import { G, M, put, TEX, neonPlane, B, C } from './engine/materials.js';
 import { InputManager } from './systems/InputManager.js';
 import { CameraController } from './systems/CameraController.js';
+import { ThirdPersonCamera } from './systems/ThirdPersonCamera.js';
 import { WorldCollision, CharacterCollider } from './characters/core/CharacterCollider.js';
 import { CharacterController } from './characters/core/CharacterController.js';
 import { getCharacterConfig, STATES, DEFAULT_CHARACTER } from './characters/config/characterConfig.js';
 import { HERO_BUILDERS } from './characters/heroes/ChibiHero.js';
 
 export { generateWorld, normalizeSceneSpec, checkConnectivity, DEFAULT_TEMPLATES };
+
+// 鏡頭開關：true＝第三人稱透視鏡頭＋黃昏海岸城市（城市佈滿畫面）；false＝原本的斜上方俯視小方塊。
+const THIRD_PERSON = true;
+// 原創的黃昏海岸城市配色：粉橘紫的天空、暖色陽光（只在第三人稱模式、且沒有自訂配色時使用）
+const SUNSET_THEME = {
+  skyTop: '#3a2a78', skyBottom: '#ff9566',
+  hemiSky: '#ffb88f', hemiGround: '#3b2a52', hemiIntensity: .85,
+  moonColor: '#ffd1a1', moonIntensity: 1.6, moonDir: [-.7, .6, .4],
+  envIntensity: .45, exposure: 1.08, fogNear: 45, fogFar: 170,
+};
 
 const ELEMENTS = { metal: 0xdde6ef, wood: 0x65e28b, water: 0x49bbff, fire: 0xff7540, earth: 0xe9b64e };
 const COUNTERS = { metal: 'wood', wood: 'earth', earth: 'water', water: 'fire', fire: 'metal' };
@@ -74,9 +85,16 @@ export class MazeEngine {
     // only reported (netHits / netEffect events) and HP changes arrive from the server via setHP().
     this.authority = authority; this.statuses = []; this.spectateId = null;
     this.heroId = hero; this.heroOverrides = heroOverrides; // hero = null → legacy capsule avatar
+    this.frameHooks = []; this.attackHook = null; // 外掛功能用：每幀呼叫、攻擊前改參數（見 systems/PropSystem.js）
     this.scene = new THREE.Scene();
-    this.camera = new THREE.OrthographicCamera(-6, 6, 8, -8, .1, 220);
-    this.cameraCtl = new CameraController(this.camera, { zoom: 6.4, minZoom: 4.4, maxZoom: 10 });
+    this.thirdPerson = THIRD_PERSON;
+    if (this.thirdPerson) {
+      this.camera = new THREE.PerspectiveCamera(65, 1, .1, 600);
+      this.cameraCtl = new ThirdPersonCamera(this.camera);
+    } else {
+      this.camera = new THREE.OrthographicCamera(-6, 6, 8, -8, .1, 220);
+      this.cameraCtl = new CameraController(this.camera, { zoom: 6.4, minZoom: 4.4, maxZoom: 10 });
+    }
     this.cameraCtl.onZoom = () => this._updateProjection();
     this.offset = this.cameraCtl.offset;
     this.follow = this.cameraCtl.follow;
@@ -97,7 +115,9 @@ export class MazeEngine {
         pm.dispose();
       }
       this.lights = new THREE.Group(); this.scene.add(this.lights);
-      const { theme: t, moon } = applyTheme(this.scene, theme, this.lights);
+      const { theme: t, moon } = applyTheme(this.scene, this.thirdPerson ? { ...SUNSET_THEME, ...theme } : theme, this.lights);
+      // 遠方霧氣：讓城市一路延伸到地平線、邊緣淡入天空顏色（第三人稱才需要）
+      if (this.thirdPerson) this.scene.fog = new THREE.Fog(new THREE.Color(t.skyBottom), t.fogNear ?? 45, t.fogFar ?? 170);
       this.theme = t; this.moon = moon;
       this.scene.environmentIntensity = t.envIntensity;
       r.toneMappingExposure = t.exposure;
@@ -139,7 +159,9 @@ export class MazeEngine {
   get viewHeight() { return this.cameraCtl.zoom; }
   _updateProjection() {
     const w = this.container.clientWidth, h = this.container.clientHeight; if (!w || !h) return;
-    const a = w / h, vh = this.cameraCtl.zoom * (a < .8 ? 1.22 : a > 1.6 ? .92 : 1);
+    const a = w / h;
+    if (this.thirdPerson) { this.camera.aspect = a; this.camera.fov = a < .8 ? 78 : 65; this.camera.updateProjectionMatrix(); return; }
+    const vh = this.cameraCtl.zoom * (a < .8 ? 1.22 : a > 1.6 ? .92 : 1);
     Object.assign(this.camera, { left: -vh * a, right: vh * a, top: vh, bottom: -vh });
     this.camera.updateProjectionMatrix();
   }
@@ -175,6 +197,8 @@ export class MazeEngine {
     this.apron = buildApron(world.worldSize.width, world.worldSize.depth); this.scene.add(this.apron);
     this.anchors = res.lights; this.anims = res.anims; this.occluders = res.occluders;
     this.collision = new WorldCollision(world, buildCollision(world));
+    // 第三人稱：高牆會擋住鏡頭時，鏡頭往主角靠近（不再把建築變透明）
+    if (this.cameraCtl.blockers) this.cameraCtl.blockers = (world.objects || []).filter(o => o.solid && (o.size?.[1] || 0) >= 2.5).map(o => { const w = o.size[0] || 0, d = o.size[2] || 0; return { id: o.id, r: [o.position[0] - w / 2, o.position[2] - d / 2, o.position[0] + w / 2, o.position[2] + d / 2] }; });
     this.lastShop = 0; this.currentRegion = null; this.lightTimer = 0;
     for (const l of this.pool) { l.intensity = 0; l.userData.anchor = null; l.userData.target = 0; }
     this.stats = { buildMs: Math.round(performance.now() - t0), objects: world.objects.length, anchors: this.anchors.length, occluders: this.occluders.length, meshes: 0 };
@@ -379,6 +403,7 @@ export class MazeEngine {
    * the 五行 buttons pass an element and keep the character's damage / range.
    */
   attack(opts = {}) {
+    if (this.attackHook) opts = this.attackHook(opts) || opts;
     const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now();
     const cfg = p?.config, na = cfg?.normalAttack || {};
     const element = opts.element || cfg?.element || 'fire';
@@ -533,7 +558,7 @@ export class MazeEngine {
     }
     const region = this.world?.regions.find(r => { const [x, z, w, d] = r.bounds; return p.mesh.position.x >= x && p.mesh.position.x < x + w && p.mesh.position.z >= z && p.mesh.position.z < z + d; });
     if (region?.id !== this.currentRegion) { this.currentRegion = region?.id; this.onEvent({ type: 'region', region }); }
-    this._updateOcclusion(dt, p);
+    if (!this.thirdPerson) this._updateOcclusion(dt, p); // 第三人稱不做「擋住就變透明」
   }
   _groundDecals(p) {
     const c = p.controller, pos = p.mesh.position, g = c.collider.groundAt(pos.x, pos.z);
@@ -661,6 +686,7 @@ export class MazeEngine {
     }
     this._updateLights(dt);
     this._updateAnims(dt, now);
+    for (const h of this.frameHooks) h(dt, now);
     if (this.timers.length) this.timers = this.timers.filter(t => { if (now >= t.at) { t.fn(); return false; } return true; });
     for (const e of this.effects) {
       const k = Math.max(0, (e.end - now) / e.dur);

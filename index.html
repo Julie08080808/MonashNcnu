@@ -3,12 +3,13 @@
 <html lang="zh-Hant">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Glitch Street - Multiplayer Arena</title>
     <link rel="stylesheet" href="./css/style.css">
     <link rel="stylesheet" href="./css/game.css">
     <link rel="stylesheet" href="./css/character-select.css">
     <link rel="stylesheet" href="./css/room.css">
+    <link rel="stylesheet" href="./css/mobile.css">
   <script type="importmap">
   {
     "imports": {
@@ -119,6 +120,8 @@
             <button id="test-finish-game" type="button" hidden>測試結束</button>
         </div>
     </main>
+
+    <div id="rotate-hint"><div class="rot-icon">📱</div><div>請把手機橫過來玩</div></div>
 
     <main class="result-screen" id="result-screen" hidden>
         <section class="result-card">

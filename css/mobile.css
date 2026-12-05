@@ -1,0 +1,35 @@
+/* 手機（觸控）對戰介面：橫式全螢幕，只留「搖桿＋攻擊／技能／跳躍」。電腦版不受影響。 */
+#rotate-hint { display: none; }
+
+@media (pointer: coarse) {
+  html, body { overscroll-behavior: none; }
+
+  /* 對戰畫面：3D 佈滿整個螢幕，操作按鈕浮在上面 */
+  .game-screen:not([hidden]) { position: fixed; inset: 0; z-index: 20; padding: 0; margin: 0; max-width: none; background: #000; }
+  .game-screen .game-header, .game-screen .arena-header, .game-screen .arena-match-tools, .game-screen .arena-tools, .game-screen #gameplay-status { display: none !important; }
+  .game-screen .arena { position: absolute; inset: 0; border: 0; border-radius: 0; }
+  .game-screen .arena #game { height: 100%; }
+
+  #arena-controls { position: absolute; inset: 0; z-index: 30; pointer-events: none; }
+  #arena-controls .arena-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); align-items: flex-end; background: none; }
+  #arena-controls .arena-controls > div:first-child { order: 1; display: flex; flex-direction: column; align-items: flex-end; }
+  #arena-controls #joystick { order: 0; pointer-events: auto; width: clamp(96px, 30vh, 150px); opacity: .85; }
+
+  /* 右邊：攻擊（大）、技能、跳躍。其餘按鈕和說明文字都藏起來 */
+  #arena-controls .arena-actions { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 12px; margin: 0; }
+  #arena-controls [data-element], #arena-controls .arena-actions span { display: none; }
+  #arena-controls .arena-actions button { pointer-events: auto; border-radius: 50%; width: clamp(56px, 16vh, 72px); height: clamp(56px, 16vh, 72px); padding: 0; font-size: 14px; font-weight: 700; color: #fff; opacity: .92; }
+  #arena-controls #atk { width: clamp(76px, 24vh, 104px); height: clamp(76px, 24vh, 104px); font-size: 17px; }
+  #arena-controls .arena-actions:last-child { margin-top: 10px; }
+
+  /* 其他浮在畫面上的小東西，避免和按鈕疊在一起 */
+  .prop-box { right: 18px !important; bottom: clamp(190px, 46vh, 260px) !important; }
+  .ping-box { top: 8px !important; bottom: auto !important; right: 8px !important; }
+}
+
+/* 手機直拿：蓋住畫面，請使用者橫過來 */
+@media (pointer: coarse) and (orientation: portrait) {
+  .game-screen:not([hidden]) ~ #rotate-hint { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; gap: 14px; text-align: center; background: #0b1520; color: #fff; font: 600 20px system-ui, sans-serif; }
+  #rotate-hint .rot-icon { font-size: 64px; animation: rot 1.6s ease-in-out infinite; }
+  @keyframes rot { 0%, 30% { transform: rotate(0); } 70%, 100% { transform: rotate(-90deg); } }
+}

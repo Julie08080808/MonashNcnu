@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { STATES } from '../config/characterConfig.js';
 import { CharacterAnimator, ProceduralDriver, ClipDriver } from './CharacterAnimator.js';
+import { applyOutfit } from './Outfit.js';
 
 let gltfLoader;
 const getLoader = () => (gltfLoader ||= import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader()));
@@ -53,7 +54,7 @@ export class BaseCharacter {
     this.animator = driver ? new CharacterAnimator(this.config, driver) : null;
     if (this.animator && bundle.additive) this.animator.ctx.additive = bundle.additive;
     // (re)attach the weapon to the new hand socket — the weapon object survives model swaps
-    if (!this.weapon) this.weapon = this.createWeapon();
+    if (!this.weapon && !this.config.model.hideWeapon) this.weapon = this.createWeapon(); // hideWeapon：手上不拿法杖／拳套等
     if (this.weapon) {
       const sk = bundle.sockets || {};
       if (this.weapon.mount) this.weapon.mount(sk);
@@ -69,6 +70,7 @@ export class BaseCharacter {
       if (!this.root.parent && !this._standalone) return false;
       const scene = gltf.scene;
       scene.rotation.y = this.config.model.yawOffset || 0;
+      if (this.config.model.outfit) applyOutfit(scene, this.config.model.outfit);
       const box = new THREE.Box3().setFromObject(scene), size = box.getSize(new THREE.Vector3());
       const s = (this.config.model.height || 1.7) / Math.max(size.y, 1e-3);
       const holder = new THREE.Group(); holder.add(scene); scene.scale.setScalar(s);

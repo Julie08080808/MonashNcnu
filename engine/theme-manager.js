@@ -11,6 +11,7 @@ const DEFAULT_THEME = {
   envIntensity: .32,
   lightBase: 8,
   bloom: { strength: .45, radius: .38, threshold: 1.1 },
+  fogNear: 45, fogFar: 170,
 };
 
 export function mergeTheme(base = {}) { return { ...DEFAULT_THEME, ...base, bloom: { ...DEFAULT_THEME.bloom, ...(base.bloom || {}) } }; }

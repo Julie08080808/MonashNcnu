@@ -18,6 +18,9 @@
 //  hits        { hits:[{ id, raw, element }] }       客戶端判定命中、伺服器檢查後扣血
 //  effect      { kind:'shield'|'heal'|'slow'|'seal', value?, ms?, targets?, target? }
 //  useItem     { index }
+//  pickup      { id }                                撿起地上的場景道具（伺服器檢查距離、是否已被撿走）
+//  drop        {}                                    放下手上的道具
+//  propSwing   { b:[建築id…] }                       用道具揮擊一次（伺服器扣耐久；b＝客戶端認為打到的建築，伺服器檢查距離後自己算傷害）
 //
 // ── 伺服器 → 客戶端 ───────────────────────────────────────────────
 //  welcome     { id, roomId, host:boolean }
@@ -32,6 +35,8 @@
 //  eliminated  { id, by, at }
 //  sealed      { from, target, item }
 //  itemUsed    { id, index, item }
+//  building    { id, hp, max, by }                   建築被打到後的血量（hp=0 → 倒塌，所有人都要讓它倒、地方變可走）
+//  props       { props:[{ id, kind, pos, held, dur }] }   場景道具全部狀態（held＝拿著它的玩家 id 或 null，dur＝剩幾次）
 //  matchEnd    { reason:'lastStanding'|'timeUp'|'allOut', ranking:[{ id, name, heroId, rank, alive, hp, kills, damageDealt, survivedMs }] }
 //
 // 出生點：伺服器只給 slot 編號（0–5），座標由客戶端用 game/rules.js 的 spawnSlots(world) 算（同 seed → 同結果）。

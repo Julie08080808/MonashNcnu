@@ -21,7 +21,9 @@ export class LocalClient extends NetClient {
     this.ch.onmessage = e => { const m = e.data; if (m?.to === this.cid || m?.to === '*') this._dispatch(m.t, m.d); };
     this._unload = () => this.send('leave', {});
     window.addEventListener('pagehide', this._unload);
-    this._ping = setInterval(() => this.send('ping'), 2000); // heartbeat: closed tabs don't always say goodbye
+    this.rtt = null; // 最近一次來回延遲（毫秒），還沒量到就是 null
+    this.on('pong', d => { if (typeof d.ts === 'number') this.rtt = Math.round(performance.now() - d.ts); });
+    this._ping = setInterval(() => this.send('ping', { ts: performance.now() }), 2000); // heartbeat: closed tabs don't always say goodbye
   }
   send(t, d = {}) { this.ch.postMessage({ to: 'server', from: this.cid, t, d }); }
   /** Join and wait for welcome / reject (times out if no host tab answers). */
