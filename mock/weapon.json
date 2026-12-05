@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "source": "fallback",
+  "fallbackReason": "mock",
+  "element": "water",
+  "elementZh": "水",
+  "objectLabel": "寶特瓶",
+  "weaponName": "深淵水刃",
+  "color": "#3fa9f5",
+  "damage": 20,
+  "range": 3.0,
+  "arcDeg": 90,
+  "vfx": "water_slash"
+}

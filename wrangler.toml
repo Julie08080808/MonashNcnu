@@ -1,0 +1,28 @@
+name = "glitch-street-api"
+main = "worker/src/index.js"
+compatibility_date = "2025-06-01"
+
+[vars]
+# B5-08 測試開關：off／error／timeout／always
+# 不用改這個檔案，啟動時加 --var 就能切換，例如：npm run dev -- --var FORCE_FALLBACK:error
+FORCE_FALLBACK = "off"
+# AI 設定（OpenAI 相容格式）。金鑰 AI_API_KEY 不放這裡！
+#   本機測試：放在 .dev.vars（已被 .gitignore 擋住，不會上傳）
+#   正式環境：npx wrangler secret put AI_API_KEY
+AI_BASE_URL = "https://code.vito1317.com/v1"
+AI_MODEL = "gemma-4"
+# on＝不連網路，用假 AI 測流程（沒網路時用）；平常保持 "off"
+MOCK_AI = "off"
+# CORS（B5-03）：Cloudflare Pages 的專案名 → 允許 https://glitch-street.pages.dev 和 https://xxx.glitch-street.pages.dev
+PAGES_PROJECT = "glitch-street"
+# 正式網頁的網址（wrangler.web.toml 部署的那個），多個用逗號隔開
+# 第二個是主辦平台（吃客松）的網站預覽網域
+PRODUCTION_ORIGINS = "https://glitch-street.jw0211910.workers.dev,https://haquaso.vito1317.com"
+# 主辦的預覽放在沙箱 iframe 裡，請求的 Origin 是 "null"。on＝放行（比賽期間需要），off＝擋掉
+ALLOW_NULL_ORIGIN = "on"
+
+# B5-07 快取用的 KV。在自己電腦跑 wrangler dev 時，wrangler 會用本機模擬的 KV；
+# 正式部署用下面這個 id（用 npx wrangler kv namespace create CACHE 建立的）。
+[[kv_namespaces]]
+binding = "CACHE"
+id = "868d08268b13401fb25488944cad162b"
