@@ -177,8 +177,93 @@ button:disabled {
     color: #888fac;
 }
 
+.host-controls {
+    display: grid;
+    gap: 8px;
+}
+
+.start-status {
+    margin: 0;
+    min-height: 1.25em;
+    text-align: center;
+    color: #adb2cf;
+}
+
+.game-screen {
+    width: min(96vw, 1100px);
+}
+
+.game-header {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.game-header div {
+    display: grid;
+    gap: 4px;
+    text-align: center;
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    background: rgba(20, 24, 48, 0.92);
+}
+
+.game-hud {
+    position: relative;
+}
+
+#game-canvas {
+    display: block;
+    width: 100%;
+    max-height: 70vh;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    background: #29344f;
+}
+
+.hud-stats {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    display: flex;
+    gap: 8px;
+}
+
+.hud-stats span {
+    border-radius: 8px;
+    background: rgba(9, 11, 24, 0.86);
+    padding: 8px 10px;
+}
+
+#test-finish-game {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    background: #b34c62;
+}
+
+.result-screen {
+    width: min(92vw, 540px);
+}
+
+.result-card {
+    text-align: center;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    background: rgba(20, 24, 48, 0.92);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+    padding: 28px;
+}
+
+.result-card h1 {
+    margin-bottom: 12px;
+}
+
 @media (max-width: 480px) {
-    .join-row {
+    .join-row,
+    .game-header {
         grid-template-columns: 1fr;
     }
 
@@ -186,5 +271,16 @@ button:disabled {
     .room-info {
         align-items: flex-start;
         gap: 8px;
+    }
+
+    .hud-stats {
+        position: static;
+        margin-top: 8px;
+    }
+
+    #test-finish-game {
+        position: static;
+        width: 100%;
+        margin-top: 8px;
     }
 }

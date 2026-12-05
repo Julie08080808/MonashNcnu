@@ -8,11 +8,16 @@ const joinRoomButton = document.getElementById("join-room");
 const errorElement = document.getElementById("error-message");
 const currentRoomElement = document.getElementById("current-room");
 const playerListElement = document.getElementById("player-list");
+const hostControlsElement = document.getElementById("host-controls");
+const startGameButton = document.getElementById("start-game");
+const startStatusElement = document.getElementById("start-status");
 
 let currentRoomId = null;
 let currentRoomCode = null;
 let playersChannel = null;
 let currentUserId = null;
+let isHost = false;
+let playerCount = 0;
 
 function setStatus(message, isError = false) {
     statusElement.textContent = message;
@@ -105,6 +110,8 @@ async function refreshPlayers(roomId) {
         }
     }
 
+    playerCount = uniquePlayers.size;
+
     playerListElement.replaceChildren();
 
     if (uniquePlayers.size === 0) {
@@ -112,13 +119,30 @@ async function refreshPlayers(roomId) {
         emptyItem.className = "empty";
         emptyItem.textContent = "尚無玩家";
         playerListElement.appendChild(emptyItem);
-        return;
+    } else {
+        for (const nickname of uniquePlayers.values()) {
+            const item = document.createElement("li");
+            item.textContent = nickname || "未命名玩家";
+            playerListElement.appendChild(item);
+        }
     }
 
-    for (const nickname of uniquePlayers.values()) {
-        const item = document.createElement("li");
-        item.textContent = nickname || "未命名玩家";
-        playerListElement.appendChild(item);
+    updateHostControls();
+}
+
+function updateHostControls() {
+    hostControlsElement.hidden = false;
+
+    if (isHost) {
+        startGameButton.hidden = false;
+        startGameButton.disabled = playerCount < 2;
+        startStatusElement.textContent = playerCount < 2
+            ? "需要至少兩位玩家才能開始遊戲"
+            : "可以開始遊戲";
+    } else {
+        startGameButton.hidden = true;
+        startGameButton.disabled = true;
+        startStatusElement.textContent = "等待房主開始";
     }
 }
 
@@ -167,11 +191,14 @@ async function subscribeToPlayers(roomId) {
     await refreshPlayers(roomId);
 }
 
-async function enterRoom(roomId, roomCode) {
+async function enterRoom(roomId, roomCode, hostId) {
     currentRoomId = roomId;
     currentRoomCode = roomCode;
+    isHost = hostId === currentUserId;
+    playerCount = 0;
     currentRoomElement.textContent = roomCode;
     setError();
+    updateHostControls();
 
     await subscribeToPlayers(roomId);
 }
@@ -197,7 +224,7 @@ export async function createRoom(nickname) {
                         spawn: { x: 0, y: 0 }
                     }
                 })
-                .select("id, room_code")
+                .select("id, room_code, host_id")
                 .single();
 
             if (!error) {
@@ -224,7 +251,7 @@ export async function createRoom(nickname) {
 
         if (playerError) throw playerError;
 
-        await enterRoom(room.id, room.room_code);
+        await enterRoom(room.id, room.room_code, room.host_id);
     } catch (error) {
         setError(error.message);
         console.error(error);
@@ -232,6 +259,7 @@ export async function createRoom(nickname) {
         setButtonsDisabled(false);
     }
 }
+
 
 export async function joinRoom(roomCode, nickname) {
     setError();
@@ -248,7 +276,7 @@ export async function joinRoom(roomCode, nickname) {
 
         const { data: room, error: roomError } = await supabase
             .from("rooms")
-            .select("id, room_code, status")
+            .select("id, room_code, status, host_id")
             .eq("room_code", normalizedCode)
             .maybeSingle();
 
@@ -258,19 +286,23 @@ export async function joinRoom(roomCode, nickname) {
             throw new Error("找不到這個房間。");
         }
 
+        // 確認遊戲尚未開始
         if (room.status !== "waiting") {
             throw new Error("此房間目前無法加入。");
         }
 
-        const { data: existingPlayer, error: existingError } = await supabase
-            .from("players")
-            .select("id")
-            .eq("room_id", room.id)
-            .eq("user_id", user.id)
-            .maybeSingle();
+        // 檢查玩家是否已經加入
+        const { data: existingPlayer, error: existingError } =
+            await supabase
+                .from("players")
+                .select("id")
+                .eq("room_id", room.id)
+                .eq("user_id", user.id)
+                .maybeSingle();
 
         if (existingError) throw existingError;
 
+        // 尚未加入才新增玩家
         if (!existingPlayer) {
             const { error: playerError } = await supabase
                 .from("players")
@@ -283,7 +315,13 @@ export async function joinRoom(roomCode, nickname) {
             if (playerError) throw playerError;
         }
 
-        await enterRoom(room.id, room.room_code);
+        // 進入房間並判斷是否為房主
+        await enterRoom(
+            room.id,
+            room.room_code,
+            room.host_id
+        );
+
     } catch (error) {
         setError(error.message);
         console.error(error);
@@ -291,6 +329,24 @@ export async function joinRoom(roomCode, nickname) {
         setButtonsDisabled(false);
     }
 }
+
+
+roomCodeInput.addEventListener("input", () => {
+    roomCodeInput.value = roomCodeInput.value
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 6);
+});
+
+startGameButton.addEventListener("click", () => {
+    if (!isHost) return;
+    if (playerCount < 2) {
+        setError("需要至少兩位玩家才能開始遊戲。");
+        return;
+    }
+
+    setStatus("測試：房主已點擊 Start Game！");
+});
 
 createRoomButton.addEventListener("click", async () => {
     try {
@@ -308,13 +364,6 @@ joinRoomButton.addEventListener("click", async () => {
     } catch (error) {
         setError(error.message);
     }
-});
-
-roomCodeInput.addEventListener("input", () => {
-    roomCodeInput.value = roomCodeInput.value
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, "")
-        .slice(0, 6);
 });
 
 testConnection();
