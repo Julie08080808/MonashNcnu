@@ -2,7 +2,8 @@
 // 每則訊息：{ t: 類型, d: 內容 }。座標單位公尺，時間毫秒。
 //
 // ── 客戶端 → 伺服器 ───────────────────────────────────────────────
-//  join        { name }                              加入房間（伺服器回 welcome）
+//  join        { name, token? }                      加入房間（伺服器回 welcome）。雲端伺服器要 token（Supabase access token），名字改從 players 表讀
+//                                                    已經在房間裡的人再送 join（重連）→ 伺服器補送 room、scene、matchStart
 //  leave       {}
 //  ping        {}                                    每 2 秒心跳；大廳 75 秒、其他階段 disconnectGraceSeconds 沒收到 → 視為離開
 //  addBot      {} / removeBot {}                     （房主，大廳階段；只有假伺服器支援）

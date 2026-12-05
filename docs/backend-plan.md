@@ -1,6 +1,29 @@
 # 後端規劃：把遊戲伺服器從房主手機搬到雲端
 
-給 C（後端）、A（前端／規則）、B（AI）看。這份是規劃，還沒有寫任何後端程式。
+給 C（後端）、A（前端／規則）、B（AI）看。
+
+## 目前進度（已上線）
+
+- 遊戲伺服器：`wss://glitch-street-game.eilujchang9280.workers.dev`（`server/`，Cloudflare Worker + Durable Objects）
+- 網站 `index.html` 預設連這台；網址加 `?server=local` 改回房主分頁的 LocalServer，加 `?gameServer=ws://127.0.0.1:8787` 連本機的 `wrangler dev`
+- 完成：M1～M6（WebSocket、伺服器自己產生地圖、全部階段與對戰、道具／場地道具／對戰中拍照、Supabase 驗證、斷線重連與重新整理回到對戰）
+- 還沒做：M7 防作弊（移動速度、穿牆檢查）、M8 六人壓力測試、對戰結束由伺服器寫回資料庫（目前仍由房主分頁呼叫 `finish_game`）
+
+**改遊戲規則只要改 `net/GameServer.js`**（還有 `data/rules.json`、`data/items.json`），雲端和 LocalServer 都吃同一份。
+改完要重新部署伺服器：在 `server/` 執行 `npx wrangler deploy`；網站也要重新部署（前端畫面的部分）。
+
+| 檔案 | 做什麼 |
+|---|---|
+| `net/GameServer.js` | 遊戲規則核心：階段、對戰、道具、場地道具、Bot、排名、重連補送狀態 |
+| `net/LocalServer.js` | 在房主分頁跑 GameServer，訊息走 Supabase Realtime（demo.html、`?server=local`） |
+| `server/src/GameRoom.js` | 在 Durable Object 跑 GameServer，訊息走 WebSocket |
+| `server/src/auth.js` | 用玩家的 Supabase 登入憑證確認身分、確認在房間名單裡、讀房主 |
+| `server/src/index.js` | 入口：`/room/<roomId>` 轉給那個房間的 Durable Object，`/health` 檢查用 |
+| `net/NetClient.js` | `WebSocketClient`：連線、送登入憑證、心跳、斷線自動重連 |
+| `js/game-adapter.js` | 決定連雲端還是 LocalServer |
+| `js/game-app.js` | 重新整理頁面後自動回到原本的房間（對戰中也可以） |
+
+以下是原本的規劃，保留給之後補 M7、M8 參考。
 
 ## 1. 為什麼要搬
 
@@ -181,12 +204,12 @@ server/
 
 | 階段 | 內容 | 怎樣算完成 | 誰 |
 |---|---|---|---|
-| M1 | Worker + DO 架起來，WebSocket 能連、能回音 | 兩支手機連同一房，A 送的訊息 B 收得到 | C |
-| M2 | ~~在 Worker 裡跑 `generateWorld` + `buildCollision`~~ **已完成**：用 `game/scene.js` 的 `buildServerWorld` | 同一個種子，伺服器和瀏覽器算出的出生點一樣（已驗證） | A ✓ |
-| M3 | 移植大廳 → 選角 → 道具照片 → 倒數 | `?server=ws` 時能走到倒數 | C + A（前端切換） |
-| M4 | 對戰：位置同步、攻擊、扣血、擊倒、復活、計時、排名 | 2 人打完 5 分鐘，結算正確 | C |
-| M5 | 道具效果、場地道具、對戰中拍照、膠囊 | 9 種道具效果和現在的 LocalServer 一樣 | C |
-| M6 | Supabase 驗證、斷線重連、寫回 finish_game | 非房間成員連不進來；斷線 30 秒內回來保留道具 | C |
+| M1 | Worker + DO 架起來，WebSocket 能連、能回音 | 兩支手機連同一房，A 送的訊息 B 收得到 | ✓ 完成 |
+| M2 | 在 Worker 裡跑 `generateWorld` + `buildCollision`（`game/scene.js` 的 `buildServerWorld`） | 同一個種子，伺服器和瀏覽器算出的出生點一樣 | ✓ 完成 |
+| M3 | 移植大廳 → 選角 → 道具照片 → 倒數 | `?server=ws` 時能走到倒數 | ✓ 完成 |
+| M4 | 對戰：位置同步、攻擊、扣血、擊倒、復活、計時、排名 | 2 人打完 5 分鐘，結算正確 | ✓ 完成 |
+| M5 | 道具效果、場地道具、對戰中拍照、膠囊 | 9 種道具效果和現在的 LocalServer 一樣 | ✓ 完成 |
+| M6 | Supabase 驗證、斷線重連、寫回 finish_game | 非房間成員連不進來；斷線 30 秒內回來保留道具 | ✓ 完成 |
 | M7 | 防作弊（第 7 節） | 改前端送超大移動距離會被拉回 | C |
 | M8 | 6 人壓力測試，前端預設改用新伺服器 | 6 支手機打完一場，延遲 < 150 ms、沒有斷線 | 全員 |
 

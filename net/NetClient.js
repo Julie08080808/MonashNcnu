@@ -2,7 +2,7 @@
 import { RoomBus } from './RoomBus.js';
 
 //   LocalClient     — 用 RoomBus（Supabase Realtime）連到房主分頁裡的 LocalServer，不同瀏覽器／手機都能加入
-//   WebSocketClient — 給 C 的正式後端用（訊息格式見 net/protocol.js）
+//   WebSocketClient — 連到雲端遊戲伺服器（server/），index.html 預設用這個（訊息格式見 net/protocol.js）
 export class NetClient {
   constructor() { this.handlers = new Map(); this.id = null; this.roomId = null; }
   on(type, fn) { if (!this.handlers.has(type)) this.handlers.set(type, new Set()); this.handlers.get(type).add(fn); return () => this.handlers.get(type)?.delete(fn); }
@@ -38,21 +38,45 @@ export class LocalClient extends NetClient {
   close() { clearInterval(this._ping); window.removeEventListener('pagehide', this._unload); this.send('leave', {}); this.ch.close(); }
 }
 
-/** Skeleton for C's backend: same API, JSON frames { t, d }. Server is expected to answer join with welcome. */
+/**
+ * 連到雲端遊戲伺服器（server/，Cloudflare Durable Object）。用法和 LocalClient 一樣：join → on / send → close。
+ * 第一則訊息帶 Supabase 登入憑證（不放網址）；斷線會自動重連（重新整理或網路斷掉 30 秒內都能回到同一局）。
+ */
 export class WebSocketClient extends NetClient {
-  constructor(url) { super(); this.url = url; }
-  connect() {
-    return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(this.url);
-      this.ws.onopen = () => resolve(this);
-      this.ws.onerror = () => reject(Error('無法連線到伺服器'));
-      this.ws.onclose = () => this._dispatch('disconnected', {});
-      this.ws.onmessage = e => { try { const m = JSON.parse(e.data); this._dispatch(m.t, m.d); } catch (err) { console.warn('[net] bad frame', err); } };
-    });
+  /** @param url wss://…/room/<roomId>  @param getToken async () => Supabase access token */
+  constructor(url, { getToken }) { super(); this.url = url; this.getToken = getToken; this.closed = false; this.retries = 0; }
+  async _open() {
+    const token = await this.getToken();
+    const ws = this.ws = new WebSocket(this.url);
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t === 'state' && m.d?.ts) this.lagMs = Math.max(0, Date.now() - m.d.ts); this._dispatch(m.t, m.d); };
+    ws.onclose = ev => { if (ws === this.ws) this._lost(ev); };
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(Error('連不上遊戲伺服器')); });
+    ws.onerror = null;
+    ws.send(JSON.stringify({ t: 'join', d: { name: this.name, token } }));
   }
-  join(name) { return new Promise((resolve, reject) => { const a = this.on('welcome', d => { a(); b(); this.id = d.id; this.roomId = d.roomId; resolve(d); }); const b = this.on('reject', d => { a(); b(); reject(Error(d.reason)); }); this.send('join', { name }); }); }
+  /** 加入並等 welcome / reject */
+  async join(name, timeout = 10000) {
+    this.name = name;
+    const waiting = new Promise((resolve, reject) => {
+      const done = (fn, v) => { clearTimeout(timer); offW(); offR(); fn(v); };
+      const offW = this.on('welcome', d => { this.id = d.id; this.roomId = d.roomId; done(resolve, d); });
+      const offR = this.on('reject', d => done(reject, Error(d.reason)));
+      const timer = setTimeout(() => done(reject, Error('遊戲伺服器沒有回應')), timeout);
+    });
+    await this._open();
+    const w = await waiting;
+    this.joined = true; this.retries = 0;
+    clearInterval(this._ping); this._ping = setInterval(() => this.send('ping'), 2000);
+    return w;
+  }
+  _lost(ev) {
+    if (this.closed || !this.joined || ev.code === 4003 || ev.code === 4000) return this._dispatch('disconnected', { code: ev.code });
+    if (this.retries++ >= 8) return this._dispatch('disconnected', { code: ev.code });
+    this._dispatch('reconnecting', { attempt: this.retries });
+    setTimeout(() => { if (!this.closed) this._open().catch(() => this._lost({ code: 0 })); }, Math.min(5000, 500 * this.retries));
+  }
   send(t, d = {}) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t, d })); }
-  close() { this.ws?.close(); }
+  close() { this.closed = true; clearInterval(this._ping); this.send('leave'); try { this.ws?.close(1000); } catch { /* 已經關了 */ } }
 }
 
 export const newRoomCode = () => String(Math.floor(1000 + Math.random() * 9000));

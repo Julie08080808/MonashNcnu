@@ -21,7 +21,11 @@ async function loadJSON(url, fallback) {
 }
 export async function loadRules() {
   const [rules, items] = await Promise.all([loadJSON('data/rules.json', DEFAULT_RULES), loadJSON('data/items.json', DEFAULT_ITEMS)]);
-  return { rules: { ...DEFAULT_RULES, ...rules, capsules: { ...DEFAULT_RULES.capsules, ...rules.capsules }, respawn: { ...DEFAULT_RULES.respawn, ...rules.respawn }, matchPhoto: { ...DEFAULT_RULES.matchPhoto, ...rules.matchPhoto }, fieldItems: { ...DEFAULT_RULES.fieldItems, ...rules.fieldItems } }, items };
+  return { rules: mergeRules(rules), items };
+}
+/** rules.json 沒寫的欄位用預設值補上（前端 loadRules 和雲端伺服器共用） */
+export function mergeRules(rules = {}) {
+  return { ...DEFAULT_RULES, ...rules, capsules: { ...DEFAULT_RULES.capsules, ...rules.capsules }, respawn: { ...DEFAULT_RULES.respawn, ...rules.respawn }, matchPhoto: { ...DEFAULT_RULES.matchPhoto, ...rules.matchPhoto }, fieldItems: { ...DEFAULT_RULES.fieldItems, ...rules.fieldItems } };
 }
 
 /* ---------------------------------------------------------------- damage */

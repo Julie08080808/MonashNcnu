@@ -501,6 +501,7 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     handleRoomState({ id: roomId, status: "waiting" });
 
     currentRoomElement.textContent = roomCode;
+    try { sessionStorage.setItem(RESUME_KEY, roomCode); } catch { /* 無痕模式存不了就算了 */ }
     playerListElement.replaceChildren();
     playerSyncElement.textContent = "";
     setError();
@@ -567,7 +568,10 @@ export async function createRoom(nickname) {
 }
 
 
-export async function joinRoom(roomCode, nickname) {
+// 重新整理頁面後自動回到原本的房間（對戰中也能回去，遊戲伺服器會補送目前的狀態）。sessionStorage = 只在這個分頁有效
+const RESUME_KEY = "glitch-street-resume-room";
+
+export async function joinRoom(roomCode, nickname, { resume = false } = {}) {
     joinInfoElement.textContent = "";
     setError();
     setButtonsDisabled(true);
@@ -593,11 +597,6 @@ export async function joinRoom(roomCode, nickname) {
             throw new Error("找不到這個房間。");
         }
 
-        // 確認遊戲尚未開始
-        if (room.status !== "waiting") {
-            throw new Error("此房間目前無法加入。");
-        }
-
         // 檢查玩家是否已經加入
         const { data: existingPlayer, error: existingError } =
             await supabase
@@ -608,6 +607,13 @@ export async function joinRoom(roomCode, nickname) {
                 .maybeSingle();
 
         if (existingError) throw existingError;
+
+        if (resume && !existingPlayer) throw new Error("已不在這個房間");
+
+        // 確認遊戲尚未開始（已經在名單裡的人可以回到進行中的對戰）
+        if (room.status !== "waiting" && !(existingPlayer && room.status === "playing")) {
+            throw new Error("此房間目前無法加入。");
+        }
 
         if (!existingPlayer) {
             const { error: playerError } = await supabase
@@ -629,6 +635,7 @@ export async function joinRoom(roomCode, nickname) {
         }
 
     } catch (error) {
+        if (resume) { sessionStorage.removeItem(RESUME_KEY); return; } // 房間已經結束：留在大廳就好，不顯示錯誤
         setError(error.message);
         console.error(error);
     } finally {
@@ -775,3 +782,8 @@ joinRoomButton.addEventListener("click", async () => {
 });
 
 testConnection();
+{
+    let saved = null;
+    try { saved = sessionStorage.getItem(RESUME_KEY); } catch { /* 無痕模式 */ }
+    if (saved) void joinRoom(saved, "", { resume: true });
+}

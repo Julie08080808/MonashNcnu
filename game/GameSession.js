@@ -16,8 +16,10 @@ export class GameSession {
    * @param preferredHero 選角階段預設選中的角色（沒給就用上次選的）
    * @param onMatchEnd    對戰結束時呼叫（拿到 ranking），index.html 用來通知資料庫
    * @param onLeave       按「離開」時呼叫；沒給就重新整理頁面（demo.html 的行為）
+   * @param netFactory  (code) => NetClient。給了就連雲端伺服器（不在房主分頁開 LocalServer）；沒給就用 LocalServer + LocalClient
    */
-  constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null }) {
+  constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null, netFactory = null }) {
+    this.netFactory = netFactory;
     this.engine = engine; this.ui = ui; this.rules = rules; this.itemTable = items; this.onStatus = onStatus;
     this.preferredHero = preferredHero; this.onMatchEndCb = onMatchEnd; this.onLeave = onLeave;
     this.active = false; this.room = null; this.phase = null; this.me = null; this.names = new Map(); this.pendingItems = [];
@@ -38,7 +40,7 @@ export class GameSession {
 
   /* ------------------------------------------------------------ joining */
   async host(name, { bots = 0, code = newRoomCode() } = {}) {
-    this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable });
+    if (!this.netFactory) this.server = new LocalServer(code, { rules: this.rules, items: this.itemTable });
     await this._connect(code, name);
     for (let i = 0; i < bots; i++) this.net.send('addBot');
     return code;
@@ -52,13 +54,15 @@ export class GameSession {
     }
   }
   async _connect(code, name) {
-    const net = this.net = new LocalClient(code);
+    const net = this.net = this.netFactory ? this.netFactory(code) : new LocalClient(code);
     const on = (t, fn) => net.on(t, fn.bind(this));
     on('room', this._onRoom); on('scene', this._onScene); on('matchStart', this._onMatchStart);
     on('state', this._onState); on('fx', this._onFx); on('hit', this._onHit); on('status', this._onStatus);
     on('eliminated', this._onEliminated); on('respawn', this._onRespawn); on('sealed', this._onSealed); on('itemUsed', this._onItemUsed);
     on('pickup', this._onPickup); on('pickupSpawn', this._onPickupSpawn);
     on('matchEnd', this._onMatchEnd); on('reject', d => this.ui.toast(d.reason));
+    on('reconnecting', () => this.ui.toast('連線中斷，重新連線中…'));
+    on('disconnected', () => this.ui.toast('和遊戲伺服器斷線了，請重新整理頁面'));
     try { const w = await net.join(name); this.me = w.id; }
     catch (err) { net.close(); this.net = null; this.server?.close(); this.server = null; throw err; }
     this.active = true; this.name = name;
