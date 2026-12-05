@@ -11,6 +11,13 @@ const playerListElement = document.getElementById("player-list");
 const hostControlsElement = document.getElementById("host-controls");
 const startGameButton = document.getElementById("start-game");
 const startStatusElement = document.getElementById("start-status");
+const lobbyScreen = document.getElementById("lobby-screen");
+const gameScreen = document.getElementById("game-screen");
+const gameRoomCodeElement = document.getElementById("game-room-code");
+const gameNicknameElement = document.getElementById("game-nickname");
+const gameTimeElement = document.getElementById("game-time");
+
+const GAME_DURATION_MS = 300000;
 
 let currentRoomId = null;
 let currentRoomCode = null;
@@ -18,6 +25,17 @@ let playersChannel = null;
 let currentUserId = null;
 let isHost = false;
 let playerCount = 0;
+let roomChannel = null;
+let currentRoomStatus = "waiting";
+let currentStartedAt = null;
+let currentNickname = null;
+let roomVisit = 0;
+let roomRefreshVersion = 0;
+let playerRefreshVersion = 0;
+let startPending = false;
+let countdownInterval = null;
+let timeUpTimeout = null;
+let timeUpMessage = null;
 
 function setStatus(message, isError = false) {
     statusElement.textContent = message;
@@ -94,12 +112,14 @@ async function testConnection() {
     }
 }
 
-async function refreshPlayers(roomId) {
+async function refreshPlayers(roomId, visit) {
+    const version = ++playerRefreshVersion;
     const { data, error } = await supabase
         .from("players")
         .select("nickname, user_id")
         .eq("room_id", roomId);
 
+    if (visit !== roomVisit || version !== playerRefreshVersion) return;
     if (error) throw error;
 
     const uniquePlayers = new Map();
@@ -133,6 +153,11 @@ async function refreshPlayers(roomId) {
 function updateHostControls() {
     hostControlsElement.hidden = false;
 
+    if (currentRoomStatus !== "waiting" || startPending) {
+        startGameButton.disabled = true;
+        return;
+    }
+
     if (isHost) {
         startGameButton.hidden = false;
         startGameButton.disabled = playerCount < 2;
@@ -146,61 +171,169 @@ function updateHostControls() {
     }
 }
 
-async function subscribeToPlayers(roomId) {
-    if (playersChannel) {
-        await supabase.removeChannel(playersChannel);
-        playersChannel = null;
-    }
+function subscribeToPlayers(roomId, visit) {
+    const refresh = async () => {
+        if (visit !== roomVisit) return;
+        try {
+            await refreshPlayers(roomId, visit);
+        } catch (error) {
+            if (visit === roomVisit) setError(error.message);
+        }
+    };
 
     playersChannel = supabase
-        .channel("players-room-" + roomId)
-        .on(
-            "postgres_changes",
-            {
-                event: "INSERT",
-                schema: "public",
-                table: "players",
-                filter: "room_id=eq." + roomId
-            },
-            async () => {
-                try {
-                    await refreshPlayers(roomId);
-                } catch (error) {
-                    setError(error.message);
-                }
-            }
-        )
-        .on(
-            "postgres_changes",
-            {
-                event: "UPDATE",
-                schema: "public",
-                table: "players",
-                filter: "room_id=eq." + roomId
-            },
-            async () => {
-                try {
-                    await refreshPlayers(roomId);
-                } catch (error) {
-                    setError(error.message);
-                }
-            }
-        );
+        .channel("players-room-" + roomId + "-" + visit)
+        .on("postgres_changes", {
+            event: "INSERT",
+            schema: "public",
+            table: "players",
+            filter: "room_id=eq." + roomId
+        }, refresh)
+        .on("postgres_changes", {
+            event: "UPDATE",
+            schema: "public",
+            table: "players",
+            filter: "room_id=eq." + roomId
+        }, refresh);
 
-    await playersChannel.subscribe();
-    await refreshPlayers(roomId);
+    playersChannel.subscribe((status) => {
+        if (status === "SUBSCRIBED") void refresh();
+    });
 }
 
-async function enterRoom(roomId, roomCode, hostId) {
-    currentRoomId = roomId;
-    currentRoomCode = roomCode;
-    isHost = hostId === currentUserId;
-    playerCount = 0;
-    currentRoomElement.textContent = roomCode;
-    setError();
+function showGameScreen() {
+    gameRoomCodeElement.textContent = currentRoomCode;
+    gameNicknameElement.textContent = currentNickname;
+    lobbyScreen.hidden = true;
+    gameScreen.hidden = false;
+}
+
+function stopCountdown() {
+    clearInterval(countdownInterval);
+    countdownInterval = null;
+    clearTimeout(timeUpTimeout);
+    timeUpTimeout = null;
+    timeUpMessage?.remove();
+    timeUpMessage = null;
+}
+
+function updateCountdown() {
+    const endTime = currentStartedAt + GAME_DURATION_MS;
+    const remainingSeconds = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+    const minutes = String(Math.floor(remainingSeconds / 60)).padStart(2, "0");
+    const seconds = String(remainingSeconds % 60).padStart(2, "0");
+    gameTimeElement.textContent = minutes + ":" + seconds;
+
+    if (remainingSeconds > 0) return;
+
+    stopCountdown();
+    timeUpMessage = document.createElement("div");
+    timeUpMessage.setAttribute("role", "status");
+    gameTimeElement.after(timeUpMessage);
+    timeUpMessage.textContent = "Time Up";
+    timeUpTimeout = setTimeout(stopCountdown, 3000);
+}
+
+function startCountdown(startedAt) {
+    const timestamp = typeof startedAt === "string" ? Date.parse(startedAt) : NaN;
+    if (Object.is(currentStartedAt, timestamp)) return;
+
+    stopCountdown();
+    currentStartedAt = timestamp;
+    if (!Number.isFinite(timestamp)) {
+        gameTimeElement.textContent = "--:--";
+        return;
+    }
+
+    countdownInterval = setInterval(updateCountdown, 250);
+    updateCountdown();
+}
+
+function handleRoomState(room) {
+    if (room.id !== currentRoomId) return;
+
+    currentRoomStatus = room.status;
     updateHostControls();
 
-    await subscribeToPlayers(roomId);
+    if (currentRoomStatus === "playing") {
+        if (gameScreen.hidden) showGameScreen();
+        startCountdown(room.started_at);
+        return;
+    }
+
+    stopCountdown();
+    currentStartedAt = null;
+    lobbyScreen.hidden = false;
+    gameScreen.hidden = true;
+}
+
+async function refreshRoom(roomId, visit) {
+    const version = ++roomRefreshVersion;
+    const { data, error } = await supabase
+        .from("rooms")
+        .select("id, room_code, host_id, status, started_at, map_data")
+        .eq("id", roomId)
+        .single();
+
+    if (visit !== roomVisit || version !== roomRefreshVersion) return;
+    if (error) throw error;
+    handleRoomState(data);
+}
+
+function subscribeToRoom(roomId, visit) {
+    roomChannel = supabase
+        .channel("room-state-" + roomId + "-" + visit)
+        .on("postgres_changes", {
+            event: "UPDATE",
+            schema: "public",
+            table: "rooms",
+            filter: "id=eq." + roomId
+        }, (payload) => {
+            if (visit !== roomVisit) return;
+            roomRefreshVersion += 1;
+            handleRoomState(payload.new);
+        });
+
+    roomChannel.subscribe(async (status) => {
+        if (visit !== roomVisit) return;
+
+        if (status === "SUBSCRIBED") {
+            try {
+                await refreshRoom(roomId, visit);
+            } catch (error) {
+                if (visit === roomVisit) setError(error.message);
+            }
+        }
+
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            setError("房間即時同步連線失敗。");
+        }
+    });
+}
+
+async function enterRoom(roomId, roomCode, hostId, nickname) {
+    if (roomId === currentRoomId) return;
+
+    const visit = ++roomVisit;
+    const previousChannels = [playersChannel, roomChannel].filter(Boolean);
+    playersChannel = null;
+    roomChannel = null;
+    currentRoomId = roomId;
+    currentRoomCode = roomCode;
+    currentNickname = nickname;
+    isHost = hostId === currentUserId;
+    playerCount = 0;
+    startPending = false;
+    handleRoomState({ id: roomId, status: "waiting" });
+
+    currentRoomElement.textContent = roomCode;
+    playerListElement.replaceChildren();
+    setError();
+
+    await Promise.all(previousChannels.map((channel) => supabase.removeChannel(channel)));
+    if (visit !== roomVisit) return;
+    subscribeToRoom(roomId, visit);
+    subscribeToPlayers(roomId, visit);
 }
 
 export async function createRoom(nickname) {
@@ -251,7 +384,7 @@ export async function createRoom(nickname) {
 
         if (playerError) throw playerError;
 
-        await enterRoom(room.id, room.room_code, room.host_id);
+        await enterRoom(room.id, room.room_code, room.host_id, nickname);
     } catch (error) {
         setError(error.message);
         console.error(error);
@@ -295,7 +428,7 @@ export async function joinRoom(roomCode, nickname) {
         const { data: existingPlayer, error: existingError } =
             await supabase
                 .from("players")
-                .select("id")
+                .select("nickname")
                 .eq("room_id", room.id)
                 .eq("user_id", user.id)
                 .maybeSingle();
@@ -319,7 +452,8 @@ export async function joinRoom(roomCode, nickname) {
         await enterRoom(
             room.id,
             room.room_code,
-            room.host_id
+            room.host_id,
+            existingPlayer?.nickname ?? nickname
         );
 
     } catch (error) {
@@ -331,6 +465,7 @@ export async function joinRoom(roomCode, nickname) {
 }
 
 async function startGame() {
+    if (startPending || currentRoomStatus !== "waiting") return;
     setError();
 
     if (!currentRoomId || !isHost) {
@@ -343,28 +478,40 @@ async function startGame() {
         return;
     }
 
-    startGameButton.disabled = true;
+    const roomId = currentRoomId;
+    const visit = roomVisit;
+    startPending = true;
+    updateHostControls();
 
     try {
         const { data, error } = await supabase.rpc(
             "start_game",
             {
-                p_room_id: currentRoomId
+                p_room_id: roomId
             }
         );
 
+        if (visit !== roomVisit) return;
         if (error) throw error;
 
         setStatus("遊戲開始成功！");
         startStatusElement.textContent = "遊戲已開始";
 
-        console.log("Game started at:", data);
-
+        if (currentRoomStatus === "waiting") {
+            roomRefreshVersion += 1;
+            handleRoomState({ id: roomId, status: "playing", started_at: data });
+        }
+        await refreshRoom(roomId, visit);
     } catch (error) {
-        setError(error.message);
-        console.error(error);
-
-        updateHostControls();
+        if (visit === roomVisit) {
+            setError(error.message);
+            console.error(error);
+        }
+    } finally {
+        if (visit === roomVisit) {
+            startPending = false;
+            updateHostControls();
+        }
     }
 }
 
