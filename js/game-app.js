@@ -1,5 +1,7 @@
 import { supabase } from "./supabase-client.js";
-import { initializeGame, destroyGame } from "./game-adapter.js";
+import { initializeGame, destroyGame, getLastSummary } from "./game-adapter.js";
+import { CharacterSelect } from "../ui/CharacterSelect.js";
+import { CHARACTERS } from "../characters/config/characterConfig.js";
 
 const statusElement = document.getElementById("status");
 const nicknameInput = document.getElementById("nickname");
@@ -37,7 +39,9 @@ retryFinishButton.textContent = "重試結束遊戲";
 retryFinishButton.hidden = true;
 gameScreen.append(finishStatusElement, retryFinishButton);
 
-const GAME_DURATION_MS = 300000;
+// 拍照、選角、道具加上 5 分鐘對戰會超過 5 分鐘，所以由房主在對戰結束時呼叫 finish_game；
+// 這個時間只是保險：房主斷線時，超過這麼久任何人都可以結束房間。
+const ROOM_SAFETY_MS = 15 * 60 * 1000;
 const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
 let currentRoomId = null;
@@ -58,6 +62,82 @@ let countdownInterval = null;
 let finishPending = false;
 let finishRetryTimeout = null;
 let gameInitialization = null;
+let lobbyPresence = null;           // Supabase Presence: who is in the room and which hero they picked
+let lobbyPlayers = new Map();       // userId → nickname (from the players table)
+let lobbyHeroes = new Map();        // userId → heroId (from presence)
+const HERO_KEY = `ga-hero${new URLSearchParams(location.search).get("profile") ?? ""}`;
+let myHeroId = CHARACTERS[localStorage.getItem(HERO_KEY)] ? localStorage.getItem(HERO_KEY) : "aero";
+
+/* ---------------- 角色選擇 ---------------- */
+const pickHeroButton = document.getElementById("pick-hero");
+const myHeroElement = document.getElementById("my-hero");
+const heroPicker = new CharacterSelect({
+    current: myHeroId,
+    onConfirm: id => setMyHero(id)
+});
+function heroLabel(id) {
+    const c = CHARACTERS[id];
+    return c ? `${c.name} ${c.englishName}` : "未選角色";
+}
+function showMyHero() {
+    myHeroElement.textContent = heroLabel(myHeroId);
+    myHeroElement.style.color = CHARACTERS[myHeroId]?.color ?? "";
+    pickHeroButton.disabled = currentRoomStatus !== "waiting";
+}
+function setMyHero(id) {
+    if (!CHARACTERS[id]) return;
+    myHeroId = id;
+    localStorage.setItem(HERO_KEY, id);
+    showMyHero();
+    if (lobbyPresence && currentUserId) void lobbyPresence.track({ heroId: id, nickname: currentNickname });
+    lobbyHeroes.set(currentUserId, id);
+    renderPlayerList();
+}
+pickHeroButton.addEventListener("click", () => {
+    if (currentRoomStatus === "waiting") heroPicker.open();
+});
+showMyHero();
+
+function renderPlayerList() {
+    playerListElement.replaceChildren();
+    if (lobbyPlayers.size === 0) {
+        const emptyItem = document.createElement("li");
+        emptyItem.className = "empty";
+        emptyItem.textContent = "尚無玩家";
+        playerListElement.appendChild(emptyItem);
+        return;
+    }
+    for (const [userId, nickname] of lobbyPlayers) {
+        const item = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = (nickname || "未命名玩家") + (userId === currentUserId ? "（你）" : "");
+        const hero = document.createElement("span");
+        hero.className = "player-hero";
+        const heroId = lobbyHeroes.get(userId);
+        hero.textContent = heroId ? heroLabel(heroId) : "選角中…";
+        if (CHARACTERS[heroId]) hero.style.color = CHARACTERS[heroId].color;
+        item.append(name, " · ", hero);
+        playerListElement.appendChild(item);
+    }
+}
+
+function subscribeToLobbyPresence(roomId, visit) {
+    lobbyPresence = supabase.channel("lobby:" + roomId, { config: { presence: { key: currentUserId } } });
+    lobbyPresence.on("presence", { event: "sync" }, () => {
+        if (visit !== roomVisit) return;
+        lobbyHeroes = new Map();
+        for (const [key, metas] of Object.entries(lobbyPresence.presenceState())) {
+            const heroId = metas?.[0]?.heroId;
+            if (CHARACTERS[heroId]) lobbyHeroes.set(key, heroId);
+        }
+        lobbyHeroes.set(currentUserId, myHeroId);
+        renderPlayerList();
+    });
+    lobbyPresence.subscribe(status => {
+        if (visit !== roomVisit) return;
+        if (status === "SUBSCRIBED") void lobbyPresence.track({ heroId: myHeroId, nickname: currentNickname });
+    });
+}
 
 function setStatus(message, isError = false) {
     statusElement.textContent = message;
@@ -153,22 +233,8 @@ async function refreshPlayers(roomId, visit) {
     }
 
     playerCount = uniquePlayers.size;
-
-    playerListElement.replaceChildren();
-
-    if (uniquePlayers.size === 0) {
-        const emptyItem = document.createElement("li");
-        emptyItem.className = "empty";
-        emptyItem.textContent = "尚無玩家";
-        playerListElement.appendChild(emptyItem);
-    } else {
-        for (const nickname of uniquePlayers.values()) {
-            const item = document.createElement("li");
-            item.textContent = nickname || "未命名玩家";
-            playerListElement.appendChild(item);
-        }
-    }
-
+    lobbyPlayers = uniquePlayers;
+    renderPlayerList();
     updateHostControls();
 }
 
@@ -240,7 +306,31 @@ function showGameScreen() {
     gameNotice.textContent = "正在同步房間地圖…";
 }
 
+function renderResult() {
+    const card = resultScreen.querySelector(".result-card");
+    card.querySelector(".result-table")?.remove();
+    const summary = getLastSummary();
+    const placeholder = card.querySelector("p:last-of-type");
+    if (!summary?.length) return;
+    if (placeholder && !placeholder.querySelector("strong")) placeholder.hidden = true;
+    const table = document.createElement("table");
+    table.className = "result-table";
+    const winner = summary[0];
+    const caption = document.createElement("caption");
+    caption.textContent = `🏆 ${winner.name}（${heroLabel(winner.heroId)}）`;
+    table.append(caption);
+    const head = table.insertRow();
+    for (const t of ["#", "玩家", "角色", "狀態", "擊倒", "傷害"]) { const th = document.createElement("th"); th.textContent = t; head.append(th); }
+    for (const r of summary) {
+        const row = table.insertRow();
+        const secs = Math.round((r.downAt || 0) / 1000);
+        for (const v of [r.rank, r.name + (r.isMe || r.id === currentUserId ? "（你）" : ""), heroLabel(r.heroId), r.alive ? `存活 ${Math.ceil(r.hp)} HP` : `淘汰 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, r.kills, Math.round(r.damage)]) row.insertCell().textContent = v;
+    }
+    card.append(table);
+}
+
 function showResultScreen() {
+    renderResult();
     resultRoomCodeElement.textContent = currentRoomCode;
     lobbyScreen.hidden = true;
     gameScreen.hidden = true;
@@ -261,16 +351,15 @@ function stopCountdown() {
 }
 
 function updateCountdown() {
-    const endTime = currentStartedAt + GAME_DURATION_MS;
-    const remainingSeconds = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
-    const minutes = String(Math.floor(remainingSeconds / 60)).padStart(2, "0");
-    const seconds = String(remainingSeconds % 60).padStart(2, "0");
-    gameTimeElement.textContent = minutes + ":" + seconds;
-
-    if (remainingSeconds > 0) return;
+    if (Date.now() < currentStartedAt + ROOM_SAFETY_MS) return;
 
     stopCountdown();
     void finishGame(3);
+}
+
+function showGameTime(ms) {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    gameTimeElement.textContent = String(Math.floor(total / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
 }
 
 function startCountdown(startedAt) {
@@ -284,7 +373,8 @@ function startCountdown(startedAt) {
         return;
     }
 
-    countdownInterval = setInterval(updateCountdown, 250);
+    gameTimeElement.textContent = "--:--"; // 對戰開始後由遊戲畫面更新
+    countdownInterval = setInterval(updateCountdown, 1000);
     updateCountdown();
 }
 
@@ -292,6 +382,8 @@ function handleRoomState(room) {
     if (room.id !== currentRoomId || currentRoomStatus === "finished") return;
 
     currentRoomStatus = room.status;
+    if (heroPicker.isOpen && currentRoomStatus !== "waiting") heroPicker.close();
+    showMyHero();
     updateHostControls();
     updateFinishControls();
 
@@ -307,7 +399,12 @@ function handleRoomState(room) {
                 nickname: currentNickname,
                 isHost,
                 mapData: room.map_data,
-                startedAt: room.started_at
+                startedAt: room.started_at,
+                heroId: myHeroId,
+                playerIds: [...lobbyPlayers.keys()],
+                onTimer: ms => { showGameTime(ms); },
+                // 對戰結束：房主通知資料庫結束這一局（finish_game 允許房主提前結束），大家一起進結算畫面
+                onMatchOver: () => { if (isHost) setTimeout(() => void finishGame(3), 4000); }
             });
             gameInitialization = initialization;
             initialization.catch(error => {
@@ -387,9 +484,12 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     if (roomId === currentRoomId) return;
 
     const visit = ++roomVisit;
-    const previousChannels = [playersChannel, roomChannel].filter(Boolean);
+    const previousChannels = [playersChannel, roomChannel, lobbyPresence].filter(Boolean);
     playersChannel = null;
     roomChannel = null;
+    lobbyPresence = null;
+    lobbyPlayers = new Map();
+    lobbyHeroes = new Map();
     currentRoomId = roomId;
     currentRoomCode = roomCode;
     currentNickname = nickname;
@@ -409,6 +509,7 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     if (visit !== roomVisit) return;
     subscribeToRoom(roomId, visit);
     subscribeToPlayers(roomId, visit);
+    subscribeToLobbyPresence(roomId, visit);
 }
 
 export async function createRoom(nickname) {

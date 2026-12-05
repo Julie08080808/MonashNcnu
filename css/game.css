@@ -116,3 +116,14 @@
     width: auto;
     margin-block: 8px;
 }
+/* ---- 角色選擇（大廳）---- */
+.hero-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.hero-pick strong { flex: 1; }
+.player-hero { font-size: 0.9em; opacity: 0.9; }
+
+/* 對戰 HUD 與拍照／道具面板的樣式在 css/room.css */
+
+/* ---- 結算 ---- */
+.result-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 14px; }
+.result-table caption { font-size: 18px; font-weight: 700; padding: 8px 0; color: #ffe6a6; }
+.result-table th, .result-table td { padding: 6px; border-bottom: 1px solid #2c4a5e; text-align: left; }

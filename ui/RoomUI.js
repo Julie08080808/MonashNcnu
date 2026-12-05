@@ -9,8 +9,9 @@ const heroTag = id => { const c = CHARACTERS[id]; return c ? `<span class="hero-
 const SCENE_LABEL = { night_market: '霓虹夜市', city: '霓虹都市', park: '幻光公園' };
 
 export class RoomUI {
-  constructor({ stage, onZone = () => {} }) {
-    this.onZone = onZone;
+  /** embedded：嵌在 index.html（B 的大廳之後）時給 { code }，大廳階段只顯示「連線中、自動開始」，不顯示 Bot 與分頁提示 */
+  constructor({ stage, onZone = () => {}, embedded = null }) {
+    this.onZone = onZone; this.embedded = embedded;
     this.el = document.createElement('div'); this.el.className = 'room-overlay'; this.el.hidden = true;
     document.body.appendChild(this.el);
     this.hud = new MatchHUD(stage);
@@ -18,6 +19,7 @@ export class RoomUI {
   }
   setZone(types) { this.onZone(types.map(t => SCENE_LABEL[t] || t).join(' × ')); }
   hideOverlay() { this.el.hidden = true; }
+  dispose() { clearInterval(this._clock); this.el.remove(); this.hud.el.remove(); }
   toast(msg) { this.hud.toast(msg, true); }
   _show(html, wide = false) { this.el.hidden = false; this.el.innerHTML = `<div class="ro-panel ${wide ? 'wide' : ''}">${html}</div>`; return this.el; }
 
@@ -57,11 +59,16 @@ export class RoomUI {
     if (r.phase === 'match') return this.hideOverlay();
     if (r.phase === 'heroSelect' && !s.picked) return this.hideOverlay(); // CharacterSelect is open
     const me = s.mePlayer, players = r.players;
-    const head = `<div class="ro-head"><div><small>房號 <b class="code">${esc(r.roomId)}</b> · ${players.length} 人</small><h2>${PHASE_LABELS[r.phase]}</h2></div>${r.deadline ? `<span class="ro-timer" data-deadline="${r.deadline}">${fmt(r.deadline - Date.now())}</span>` : ''}</div>`;
+    const head = `<div class="ro-head"><div><small>房號 <b class="code">${esc(this.embedded?.code ?? r.roomId)}</b> · ${players.length} 人</small><h2>${PHASE_LABELS[r.phase]}</h2></div>${r.deadline ? `<span class="ro-timer" data-deadline="${r.deadline}">${fmt(r.deadline - Date.now())}</span>` : ''}</div>`;
     const list = (fn) => `<ul class="ro-players">${players.map(p => `<li class="${p.id === s.me ? 'me' : ''}"><span>${esc(p.name)}${p.bot ? ' <em>BOT</em>' : ''}${p.id === r.hostId ? ' <em class="host">房主</em>' : ''}</span>${fn(p)}</li>`).join('')}</ul>`;
     let body = '';
     switch (r.phase) {
       case 'lobby':
+        if (this.embedded) {
+          body = list(() => '<b class="ok">已連線</b>') + '<p class="ro-wait">等待所有玩家連線，會自動開始…</p>'
+            + (s.isHost ? `<div class="ro-actions"><button class="primary" data-a="start" ${players.length < 2 ? 'disabled' : ''}>直接開始（${players.length} 人）</button></div>` : '');
+          break;
+        }
         body = list(() => '') + (s.isHost
           ? `<div class="ro-actions"><button data-a="addBot" ${players.length >= 6 ? 'disabled' : ''}>＋ Bot</button><button data-a="removeBot" ${players.some(p => p.bot) ? '' : 'disabled'}>－ Bot</button><button class="primary" data-a="start" ${players.length < 2 ? 'disabled' : ''}>開始遊戲（${players.length}/2–6）</button></div>`
           : '<p class="ro-wait">等待房主開始…</p>') + `<small class="ro-hint">其他玩家：開新分頁 → 加入房間 → 輸入房號 <b>${esc(r.roomId)}</b></small>`;
