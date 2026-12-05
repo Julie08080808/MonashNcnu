@@ -8,8 +8,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
     }
   }
   </script>
@@ -33,8 +33,9 @@
           <button data-element="fire">🔥<br>火</button>
           <button data-element="water">💧<br>水</button>
           <button data-element="wood">🌿<br>木</button>
+          <button id="jump" class="jump" title="跳躍 (Space)">⤒<br>跳</button>
         </div>
-        <small id="status">WASD / 方向鍵 · 1–3 攻擊</small>
+        <small id="status">WASD / 方向鍵 移動 · Shift 奔跑 · Space 跳躍 · 1–3 攻擊</small>
       </div>
       <div id="joystick" aria-label="移動搖桿"><span>＋</span><div id="knob"></div></div>
     </section>
@@ -61,6 +62,20 @@
     <footer>v3 主風格：Stylized 3D Isometric Diorama · 亞洲霓虹街景。若沒有照片或辨識失敗，直接使用三個預設模板。</footer>
   </main>
 
+  <script>
+    // Surface module-loading failures instead of leaving an empty stage.
+    (function () {
+      var notice = document.getElementById('notice');
+      function fail(msg) { if (window.__gameReady) return; notice.hidden = false; notice.textContent = '載入失敗：' + msg + '（請用 python serve.py 啟動，並確認 vendor/three 存在）'; }
+      window.addEventListener('error', function (e) {
+        var t = e.target;
+        if (t && t !== window && (t.tagName === 'SCRIPT')) fail('無法載入 ' + (t.src || 'module'));
+        else if (e.message && !window.__gameReady) fail(e.message);
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) { fail(String(e.reason && e.reason.message || e.reason)); });
+      setTimeout(function () { if (!window.__gameReady && notice.textContent.indexOf('載入') === 0 && notice.textContent.indexOf('失敗') < 0) fail('逾時，Three.js 模組未能啟動'); }, 15000);
+    })();
+  </script>
   <script type="module" src="demo.js"></script>
 </body>
 </html>

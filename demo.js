@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const notice = $('notice'), status = $('status');
 let engine, photoURL, seed = 20261205;
 
+const HELP = 'WASD / 方向鍵 移動 · Shift 奔跑 · Space 跳躍 · 1–3 攻擊 · 滾輪縮放';
 const labels = { night_market: '霓虹夜市', city: '霓虹都市', park: '幻光公園', classroom: '霓虹教室' };
 
 function onEvent(e) {
@@ -12,6 +13,11 @@ function onEvent(e) {
   if (e.type === 'shop') status.textContent = '進入改造站，已傳送回出生點';
   if (e.type === 'quality') { $('quality').dataset.active = e.quality; $('qualityLabel').textContent = e.label; }
   if (e.type === 'loaded') console.info('[Glitch Arena] world built', e.stats, e.issues);
+  if (e.type === 'characterLoad') {
+    if (e.phase === 'loading' || e.phase === 'progress') status.textContent = `載入角色模型… ${Math.round((e.progress || 0) * 100)}%`;
+    else if (e.phase === 'fallback') { status.textContent = '角色模型載入失敗，已使用程式化角色模型'; console.warn('[character]', e.error); }
+    else if (e.phase === 'ready') status.textContent = HELP;
+  }
 }
 
 // Template JSON is the primary source; if a file is missing or broken we fall back to the built-in copy.
@@ -44,7 +50,7 @@ function load(world) {
       spots.slice(0, 6).forEach((pos, i) => engine.addPlayer({ id: `rival${i}`, position: pos, element: ['metal', 'water', 'wood', 'earth', 'fire', 'metal'][i], local: false }));
       notice.hidden = true;
       const warn = world.meta?.issues?.length ? ` · ${world.meta.issues[0]}` : '';
-      status.textContent = 'WASD / 方向鍵 · 1–3 攻擊' + warn;
+      status.textContent = HELP + warn;
     } catch (err) {
       notice.textContent = '場景載入失敗：' + err.message;
       console.error(err);
@@ -68,7 +74,8 @@ $('quality').onclick = () => {
   engine.setQuality(next);
 };
 
-document.querySelectorAll('[data-element]').forEach(b => b.onclick = () => engine.attack({ element: b.dataset.element }));
+document.querySelectorAll('[data-element]').forEach(b => b.onclick = () => { engine.attack({ element: b.dataset.element }); b.blur(); });
+for (const b of document.querySelectorAll('button')) b.addEventListener('click', () => b.blur()); // keep Space for jumping
 
 $('json').onchange = async e => {
   try {
@@ -104,26 +111,19 @@ $('photo').onchange = async e => {
   e.target.value = '';
 };
 
-let keys = new Set(), joy = $('joystick'), knob = $('knob'), jx = 0, jy = 0, pointer = null;
-function move() {
-  let x = jx, y = jy;
-  if (keys.has('w') || keys.has('arrowup')) y--;
-  if (keys.has('s') || keys.has('arrowdown')) y++;
-  if (keys.has('a') || keys.has('arrowleft')) x--;
-  if (keys.has('d') || keys.has('arrowright')) x++;
-  const len = Math.max(1, Math.hypot(x, y));
-  engine.setMovement(x / len, y / len);
-}
+// Keyboard movement / run / jump is handled by systems/InputManager.js inside the engine.
+// Here: attack hotkeys + the on-screen joystick (analog input) + jump button.
+let joy = $('joystick'), knob = $('knob'), jx = 0, jy = 0, pointer = null;
+function move() { engine.setMovement(jx, jy); }
 window.addEventListener('keydown', e => {
-  const k = e.key.toLowerCase();
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '1', '2', '3'].includes(k) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) {
+  const k = e.key;
+  if (['1', '2', '3'].includes(k) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) {
     e.preventDefault();
-    keys.add(k); move();
-    if (!e.repeat && ['1', '2', '3'].includes(k)) engine.attack({ element: ['fire', 'water', 'wood'][+k - 1] });
+    if (!e.repeat) engine.attack({ element: ['fire', 'water', 'wood'][+k - 1] });
   }
 });
-window.addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); move(); });
-window.addEventListener('blur', () => { keys.clear(); jx = jy = 0; move(); });
+window.addEventListener('blur', () => { jx = jy = 0; move(); });
+$('jump').onpointerdown = e => { e.preventDefault(); engine.jump(); };
 function drag(e) {
   const r = joy.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, k = Math.min(1, 32 / Math.max(1, Math.hypot(x, y)));
   jx = x * k / 32; jy = y * k / 32; knob.style.transform = `translate(calc(-50% + ${x * k}px),calc(-50% + ${y * k}px))`; move();
@@ -132,4 +132,5 @@ joy.onpointerdown = e => { e.preventDefault(); pointer = e.pointerId; joy.setPoi
 joy.onpointermove = e => { if (e.pointerId === pointer) drag(e); };
 for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) joy.addEventListener(t, () => { pointer = null; jx = jy = 0; knob.style.transform = 'translate(-50%,-50%)'; move(); });
 
+window.__gameReady = true;
 window.glitchArena = { get engine() { return engine; }, generateWorld };

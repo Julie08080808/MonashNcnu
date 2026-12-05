@@ -52,3 +52,12 @@ python serve.py 8000
 - 照片 AI 辨識 `recognizeScene()` 仍為 stub，固定使用預設模板
 - 未附 GLB 模型；`params.model` 指定的檔案不存在時使用程序化模型
 - 三區融合地圖建置約 1–2 秒；高畫質約 430 draw calls
+
+## 可操控角色（Wind Hero）
+- 操作：WASD / 方向鍵 移動、Shift 奔跑、Space 跳躍、1–3 攻擊、滑鼠滾輪縮放；手機用搖桿 + 「跳」按鈕
+- Three.js 已改為本地版本 `vendor/three`（0.180.0），不再依賴 CDN；請用 `python serve.py 8000` 啟動
+- `characters/config/characterConfig.js`：角色數值（速度、跳躍、碰撞半徑、攻擊、動畫名稱、GLB 路徑）
+- `characters/core/`：`BaseCharacter`、`CharacterController`、`CharacterAnimator`（狀態機 + 交叉淡入）、`CharacterCollider`（沿用地圖碰撞 + 地形高度 + 擴充 Collider）
+- `characters/heroes/WindHero.js`：程式化 Q 版角色模型與動作；`characters/weapons/WindGlaive.js`：可替換武器
+- `systems/InputManager.js`、`systems/CameraController.js`：輸入與跟隨攝影機
+- 換成 GLB：在設定檔填入 `model.glb`（需含 Idle/Walk/Run/Jump… 動畫與 `hand_R` 骨骼）；載入失敗會自動保留程式化模型

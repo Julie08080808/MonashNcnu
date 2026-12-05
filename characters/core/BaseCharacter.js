@@ -1,0 +1,116 @@
+// Base class for every playable / AI character.
+//   root   (Group)  world position; y = feet height. Moved by CharacterController.
+//   model  (Group)  yaw rotation (facing).
+//   visual (Group)  the actual mesh hierarchy — procedural rig or a loaded GLB, swappable at runtime.
+// Subclasses implement buildProcedural() (and optionally createWeapon()).
+import * as THREE from 'three';
+import { STATES } from '../config/characterConfig.js';
+import { CharacterAnimator, ProceduralDriver, ClipDriver } from './CharacterAnimator.js';
+
+let gltfLoader;
+const getLoader = () => (gltfLoader ||= import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader()));
+
+function disposeTree(obj) {
+  obj.traverse(o => {
+    if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) if (!m.userData?.shared) { m.map?.dispose?.(); m.dispose(); }
+  });
+}
+
+export class BaseCharacter {
+  constructor(config, { onEvent = () => {} } = {}) {
+    this.config = config;
+    this.onEvent = onEvent;
+    this.root = new THREE.Group(); this.root.name = `${config.id}:root`;
+    this.model = new THREE.Group(); this.model.name = `${config.id}:model`;
+    this.visual = new THREE.Group(); this.visual.scale.setScalar(config.model.scale ?? 1);
+    this.root.add(this.model); this.model.add(this.visual);
+    this.hp = config.stats.hp; this.maxHp = config.stats.hp; this.alive = true;
+    this.element = config.element;
+    this.weapon = null; this.animator = null; this.active = null; // active = installed model bundle
+  }
+
+  /** Build the procedural model synchronously, then (optionally) try to upgrade to the configured GLB. */
+  init() {
+    try { this._install(this.buildProcedural(), 'procedural'); }
+    catch (err) { console.error('[character] procedural build failed', err); this._install(this._emergencyModel(), 'emergency'); }
+    if (this.config.model.glb) this.loadGLB(this.config.model.glb);
+    return this;
+  }
+
+  /** @abstract → { object, rig?, clips?, sockets:{ handR }, update?(dt,ctx,controller), dispose?() } */
+  buildProcedural() { throw Error('buildProcedural() not implemented'); }
+  /** @abstract (optional) → weapon instance with { object, update(dt,ctx), dispose(), grip? } */
+  createWeapon() { return null; }
+
+  _install(bundle, kind) {
+    if (this.active) { this.active.object.removeFromParent(); this.active.dispose?.(); this.animator?.dispose(); }
+    this.active = { ...bundle, kind };
+    this.visual.add(bundle.object);
+    bundle.object.traverse(o => { if (o.isMesh || o.isSkinnedMesh) { o.castShadow = !o.userData.noShadow; o.receiveShadow = false; } });
+    const driver = bundle.driver || (bundle.rig ? new ProceduralDriver(bundle.rig, bundle.clips, this.config.crossfade) : null);
+    this.animator = driver ? new CharacterAnimator(this.config, driver) : null;
+    if (this.animator && bundle.additive) this.animator.ctx.additive = bundle.additive;
+    // (re)attach the weapon to the new hand socket — the weapon object survives model swaps
+    if (!this.weapon) this.weapon = this.createWeapon();
+    if (this.weapon && bundle.sockets?.handR) bundle.sockets.handR.add(this.weapon.object);
+  }
+
+  async loadGLB(url) {
+    this.onEvent({ type: 'characterLoad', phase: 'loading', progress: 0, url });
+    try {
+      const loader = await getLoader();
+      const gltf = await loader.loadAsync(url, e => { if (e.total) this.onEvent({ type: 'characterLoad', phase: 'progress', progress: e.loaded / e.total, url }); });
+      if (!this.root.parent && !this._standalone) return false;
+      const scene = gltf.scene;
+      scene.rotation.y = this.config.model.yawOffset || 0;
+      const box = new THREE.Box3().setFromObject(scene), size = box.getSize(new THREE.Vector3());
+      const s = (this.config.model.height || 1.7) / Math.max(size.y, 1e-3);
+      const holder = new THREE.Group(); holder.add(scene); scene.scale.setScalar(s);
+      const b2 = new THREE.Box3().setFromObject(holder); scene.position.y -= b2.min.y;
+      const hand = scene.getObjectByName(this.config.model.handBone) || null;
+      if (!gltf.animations.length) throw Error('GLB has no animation clips');
+      const driver = new ClipDriver(scene, gltf.animations, this.config.animations, this.config.crossfade);
+      this._install({ object: holder, driver, sockets: { handR: hand }, dispose: () => { driver.dispose(); disposeTree(holder); } }, 'glb');
+      if (!hand && this.weapon) this.weapon.object.removeFromParent();
+      this.onEvent({ type: 'characterLoad', phase: 'ready', progress: 1, url });
+      return true;
+    } catch (err) {
+      console.warn(`[character] GLB "${url}" failed — keeping procedural model.`, err);
+      this.onEvent({ type: 'characterLoad', phase: 'fallback', error: String(err?.message || err), url });
+      return false;
+    }
+  }
+
+  _emergencyModel() {
+    const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: '#2a6f68' });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(.3, .7, 4, 12), m); body.position.y = .65; g.add(body);
+    return { object: g, sockets: {} };
+  }
+
+  get state() { return this.animator?.state || STATES.IDLE; }
+  play(state) { return this.animator?.trigger(state) ?? false; }
+
+  takeDamage(amount) {
+    if (!this.alive) return;
+    this.hp = Math.max(0, this.hp - amount);
+    if (this.hp <= 0) { this.alive = false; this.animator?.trigger(STATES.DEATH); }
+    else this.animator?.trigger(STATES.HIT);
+  }
+  revive(hp = this.maxHp) { this.hp = hp; this.alive = true; this.animator?.revive(); }
+
+  update(dt, controller) {
+    this.animator?.update(dt, controller);
+    this.active?.update?.(dt, this.animator?.ctx, controller);
+    this.weapon?.update?.(dt, this.animator?.ctx, this);
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    this.animator?.dispose();
+    this.active?.dispose?.();
+    this.weapon?.dispose?.();
+    disposeTree(this.root);
+  }
+}

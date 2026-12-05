@@ -10,6 +10,12 @@ import { PostFX } from './engine/post-fx.js';
 import { attachModel } from './engine/model-library.js';
 import { generateWorld, normalizeSceneSpec, buildCollision, checkConnectivity, DEFAULT_TEMPLATES } from './engine/world-generator.js';
 import { G, M, put, TEX, neonPlane, B, C } from './engine/materials.js';
+import { InputManager } from './systems/InputManager.js';
+import { CameraController } from './systems/CameraController.js';
+import { WorldCollision, CharacterCollider } from './characters/core/CharacterCollider.js';
+import { CharacterController } from './characters/core/CharacterController.js';
+import { getCharacterConfig, STATES } from './characters/config/characterConfig.js';
+import { HERO_BUILDERS } from './characters/heroes/WindHero.js';
 
 export { generateWorld, normalizeSceneSpec, checkConnectivity, DEFAULT_TEMPLATES };
 
@@ -36,14 +42,20 @@ function legacyGround(world) {
   return (world.regions || []).map(r => ({ kind: 'rect', tex: r.type === 'park' ? 'grass' : r.type === 'city' ? 'sidewalk' : 'paving', rect: r.bounds, y: 0 }));
 }
 
+const IDLE_INPUT = Object.freeze({ axis: Object.freeze({ x: 0, y: 0 }), run: false, jump: false });
+
 export class MazeEngine {
-  constructor(container, { onEvent = () => {}, demoCombat = true, theme = {}, quality = 'auto' } = {}) {
+  constructor(container, { onEvent = () => {}, demoCombat = true, theme = {}, quality = 'auto', hero = 'wind_hero', heroOverrides = {} } = {}) {
     this.container = container; this.onEvent = onEvent; this.demoCombat = demoCombat;
+    this.heroId = hero; this.heroOverrides = heroOverrides; // hero = null → legacy capsule avatar
     this.scene = new THREE.Scene();
-    this.viewHeight = 7.0;
     this.camera = new THREE.OrthographicCamera(-6, 6, 8, -8, .1, 220);
-    this.offset = new THREE.Vector3(1, 1.15, 1).normalize().multiplyScalar(60);
-    this.follow = new THREE.Vector3();
+    this.cameraCtl = new CameraController(this.camera, { zoom: 6.4, minZoom: 4.4, maxZoom: 10 });
+    this.cameraCtl.onZoom = () => this._updateProjection();
+    this.offset = this.cameraCtl.offset;
+    this.follow = this.cameraCtl.follow;
+    this.inputs = new InputManager(window);
+    this._unbindWheel = this.cameraCtl.bindWheel(container);
 
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -61,10 +73,11 @@ export class MazeEngine {
     this.moonDir = new THREE.Vector3(...t.moonDir).normalize();
 
     this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
-    this.players = new Map(); this.effects = []; this.input = { x: 0, y: 0 }; this.facing = new THREE.Vector3(1, 0, 0);
+    this.players = new Map(); this.effects = []; this.facing = new THREE.Vector3(1, 0, 0);
     this.lastAttack = -Infinity; this.last = performance.now();
-    this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collide = () => false;
+    this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collision = null;
     this.frameStats = { t: 0, n: 0, slow: 0 };
+    this._input = { axis: null, run: false, jump: false }; this._camGoal = new THREE.Vector3();
     this.setQuality(quality);
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container); this.resize();
     r.setAnimationLoop(t2 => this.update(t2));
@@ -86,11 +99,17 @@ export class MazeEngine {
     this.onEvent({ type: 'quality', quality: name, label: Q.label });
     return name;
   }
-  resize() {
+  get viewHeight() { return this.cameraCtl.zoom; }
+  _updateProjection() {
     const w = this.container.clientWidth, h = this.container.clientHeight; if (!w || !h) return;
-    const a = w / h, vh = this.viewHeight * (a < .8 ? 1.22 : a > 1.6 ? .92 : 1);
+    const a = w / h, vh = this.cameraCtl.zoom * (a < .8 ? 1.22 : a > 1.6 ? .92 : 1);
     Object.assign(this.camera, { left: -vh * a, right: vh * a, top: vh, bottom: -vh });
     this.camera.updateProjectionMatrix();
+  }
+  setZoom(z) { this.cameraCtl.setZoom(z); }
+  resize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight; if (!w || !h) return;
+    this._updateProjection();
     this.renderer.setSize(w, h, false);
     this.post?.setSize(w, h, this.renderer.getPixelRatio());
   }
@@ -102,7 +121,7 @@ export class MazeEngine {
     this.world = world;
     this._clearOcclusion();
     disposeGeometries(this.worldGroup); this.apron?.removeFromParent();
-    for (const p of this.players.values()) disposeGeometries(p.mesh);
+    for (const p of this.players.values()) this._disposePlayer(p);
     this.players.clear(); this.localId = null;
     for (const e of this.effects) disposeGeometries(e.mesh); this.effects = []; this.lastAttack = -Infinity;
 
@@ -118,7 +137,7 @@ export class MazeEngine {
     for (const a of assets) if (a.userData.modelUrl) attachModel(a, a.userData.modelUrl, a.userData.modelFit);
     this.apron = buildApron(world.worldSize.width, world.worldSize.depth); this.scene.add(this.apron);
     this.anchors = res.lights; this.anims = res.anims; this.occluders = res.occluders;
-    this.collide = buildCollision(world);
+    this.collision = new WorldCollision(world, buildCollision(world));
     this.lastShop = 0; this.currentRegion = null; this.lightTimer = 0;
     for (const l of this.pool) { l.intensity = 0; l.userData.anchor = null; l.userData.target = 0; }
     this.stats = { buildMs: Math.round(performance.now() - t0), objects: world.objects.length, anchors: this.anchors.length, occluders: this.occluders.length, meshes: 0 };
@@ -146,8 +165,13 @@ export class MazeEngine {
   }
 
   /* ---------------------------------------------------------------- players */
-  addPlayer({ id, position, hp = 100, color: col, element = 'fire', local = false }) {
+  addPlayer({ id, position, hp = 100, color: col, element = 'fire', local = false, hero }) {
     if (this.players.has(id)) this.removePlayer(id);
+    const heroId = hero !== undefined ? hero : local ? this.heroId : null;
+    if (heroId) {
+      try { return this._addHero({ id, position, hp, local, heroId }); }
+      catch (err) { console.error('[hero] failed to create character, using legacy avatar', err); this.onEvent({ type: 'characterLoad', phase: 'fallback', error: err.message }); }
+    }
     const c = col || (local ? 0x45d9ff : ELEMENTS[element] || 0xf66b63);
     const g = new THREE.Group(), model = new THREE.Group(); g.add(model);
     const suit = new THREE.MeshStandardMaterial({ color: local ? '#1d2b44' : '#2b1d2c', roughness: .45, metalness: .3 });
@@ -178,11 +202,64 @@ export class MazeEngine {
     if (local) { this.localId = id; this.follow.copy(g.position); this._placeCamera(); }
     return p;
   }
-  removePlayer(id) { const p = this.players.get(id); if (p) { disposeGeometries(p.mesh); this.players.delete(id); } }
-  setHP(p, hp) { p.hp = Math.max(0, Math.min(100, hp)); p.bar.scale.x = Math.max(.001, p.hp / 100); p.bar.position.x = (p.hp / 100 - 1) / 2; p.mesh.visible = p.hp > 0; }
-  setMovement(x, y) { this.input = { x: Math.max(-1, Math.min(1, Number(x) || 0)), y: Math.max(-1, Math.min(1, Number(y) || 0)) }; }
-  valid(x, z, r = .37) { return !!this.world && this.collide(x, z, r); }
-  teleport(id, position) { const p = this.players.get(id); if (!p) return; p.mesh.position.set(...position); if (id === this.localId) { this.follow.copy(p.mesh.position); this._placeCamera(); } }
+  /* Playable character: model (BaseCharacter subclass) + shared controller / collider. */
+  _addHero({ id, position, hp, local, heroId }) {
+    const config = getCharacterConfig(heroId, this.heroOverrides);
+    const Builder = HERO_BUILDERS[config.model.builder];
+    if (!Builder) throw Error(`no model builder "${config.model.builder}"`);
+    const hero = new Builder(config, { onEvent: this.onEvent }).init();
+    const collider = new CharacterCollider(config.collision, config.movement.stepHeight);
+    collider.setWorld(this.collision);
+    const controller = new CharacterController(hero, collider);
+    const g = hero.root, own = [];
+    // ground decals stay on the terrain while the body jumps
+    const decals = new THREE.Group(); g.add(decals);
+    const c = new THREE.Color(local ? 0x45d9ff : 0xff6d7a);
+    const ringMat = new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(1.6), side: THREE.DoubleSide, transparent: true, opacity: .85, depthWrite: false });
+    const ring = new THREE.Mesh(G.ring(.44, .5, 36), ringMat); ring.rotation.x = -Math.PI / 2; ring.position.y = .06; decals.add(ring);
+    const halo = new THREE.Mesh(G.plane(1, 1), M.decal('#2fe0c4', .45)); halo.rotation.x = -Math.PI / 2; halo.position.y = .04; halo.scale.set(2.2, 2.2, 1); decals.add(halo);
+    const shadow = new THREE.Mesh(G.plane(1, 1), M.blob(.6)); shadow.rotation.x = -Math.PI / 2; shadow.position.y = .045; shadow.scale.set(1.05, 1.05, 1); decals.add(shadow);
+    const bgMat = new THREE.MeshBasicMaterial({ color: 0x141b24 }), barMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(local ? '#6dffb0' : '#ff6d7a').multiplyScalar(1.3) });
+    const bg = new THREE.Mesh(new THREE.BoxGeometry(1, .1, .02), bgMat);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1, .08, .03), barMat); bar.position.z = .02;
+    const barRoot = new THREE.Group(); barRoot.position.y = 2.05; barRoot.add(bg, bar); g.add(barRoot);
+    own.push(ringMat, bgMat, barMat, bg.geometry, bar.geometry);
+    for (const m of [ring, halo, shadow, bg, bar]) m.userData.noShadow = true;
+    const spawn = this.collision ? this.collision.findSafeSpawn(position, config.collision.radius) : [...position];
+    this.scene.add(g);
+    controller.teleport(...spawn);
+    const p = { id, mesh: g, model: hero.model, hero, controller, decals, shadow, own, hp, bar, barRoot, element: config.element, spawn, hit: 0, config };
+    this.players.set(id, p); this.setHP(p, hp);
+    if (local) { this.localId = id; this.cameraCtl.snap(g.position); this._placeCamera(); }
+    else controller.setYaw(Math.random() * Math.PI * 2);
+    return p;
+  }
+  _disposePlayer(p) {
+    if (!p.hero) return disposeGeometries(p.mesh);
+    for (const r of p.own) r.dispose();
+    p.decals.removeFromParent(); p.barRoot.removeFromParent();
+    p.hero.dispose();
+  }
+  removePlayer(id) { const p = this.players.get(id); if (p) { this._disposePlayer(p); this.players.delete(id); } }
+  setHP(p, hp) {
+    const prev = p.hp;
+    p.hp = Math.max(0, Math.min(100, hp)); p.bar.scale.x = Math.max(.001, p.hp / 100); p.bar.position.x = (p.hp / 100 - 1) / 2;
+    if (!p.hero) { p.mesh.visible = p.hp > 0; return; }
+    const h = p.hero; h.hp = p.hp;
+    if (p.hp <= 0 && h.alive) { h.alive = false; h.animator?.trigger(STATES.DEATH); }
+    else if (p.hp > 0 && !h.alive) h.revive(p.hp);
+    else if (p.hp < prev) h.animator?.trigger(STATES.HIT);
+  }
+  /** Analog movement (joystick). Keyboard is read directly by the InputManager. */
+  setMovement(x, y) { this.inputs.setAnalog(x, y); }
+  jump() { this.inputs.pressJump(); }
+  valid(x, z, r = .37) { return !!this.collision && this.collision.isFree(x, z, r); }
+  get localPlayer() { return this.players.get(this.localId); }
+  teleport(id, position) {
+    const p = this.players.get(id); if (!p) return;
+    if (p.controller) p.controller.teleport(...position); else p.mesh.position.set(...position);
+    if (id === this.localId) { this.cameraCtl.snap(p.mesh.position); this._placeCamera(); }
+  }
   reset() { const p = this.players.get(this.localId); if (p) { this.teleport(p.id, p.spawn); this.setHP(p, 100); } for (const e of this.players.values()) this.setHP(e, 100); }
   syncPlayers(states) { for (const s of states) { let p = this.players.get(s.id); if (!p) p = this.addPlayer(s); if (s.position) p.mesh.position.set(...s.position); if (s.hp != null) this.setHP(p, s.hp); if (s.element) p.element = s.element; } }
 
@@ -191,6 +268,7 @@ export class MazeEngine {
     const p = this.players.get(this.localId), now = performance.now();
     if (!p || !p.hp || now - this.lastAttack < cooldown) return false;
     this.lastAttack = now; p.element = element;
+    p.hero?.play(STATES.ATTACK);
     const origin = p.mesh.position.clone(), dir = this.facing.clone();
     const shape = new THREE.Shape(); shape.moveTo(0, 0);
     for (let i = 0; i <= 40; i++) { const a = -angle * Math.PI / 360 + i * angle * Math.PI / 180 / 40; shape.lineTo(Math.cos(a) * range, -Math.sin(a) * range); }
@@ -221,8 +299,7 @@ export class MazeEngine {
 
   /* ---------------------------------------------------------------- per-frame systems */
   _placeCamera() {
-    this.camera.position.copy(this.follow).add(this.offset);
-    this.camera.lookAt(this.follow);
+    this.cameraCtl.apply();
     if (this.moon) {
       // follow the player with the shadow frustum, snapped to texels to avoid shimmering
       const texel = 34 / this.moon.shadow.mapSize.x, f = this.follow;
@@ -231,6 +308,20 @@ export class MazeEngine {
       this.moon.position.set(sx, 0, sz).addScaledVector(this.moonDir, 40);
       this.moon.target.updateMatrixWorld();
     }
+  }
+  _worldTriggers(dt, now, p) {
+    const shop = this.world?.shop;
+    if (shop && now - this.lastShop > 1500 && Math.hypot(p.mesh.position.x - shop.position[0], p.mesh.position.z - shop.position[2]) < shop.radius) {
+      this.lastShop = now; this.onEvent({ type: 'shop', playerId: p.id }); if (this.demoCombat) this.teleport(p.id, p.spawn);
+    }
+    const region = this.world?.regions.find(r => { const [x, z, w, d] = r.bounds; return p.mesh.position.x >= x && p.mesh.position.x < x + w && p.mesh.position.z >= z && p.mesh.position.z < z + d; });
+    if (region?.id !== this.currentRegion) { this.currentRegion = region?.id; this.onEvent({ type: 'region', region }); }
+    this._updateOcclusion(dt, p);
+  }
+  _groundDecals(p) {
+    const c = p.controller, pos = p.mesh.position, g = c.collider.groundAt(pos.x, pos.z);
+    p.decals.position.y = Math.min(0, g - pos.y);
+    const k = Math.max(.35, 1 - (pos.y - g) * .35); p.shadow.scale.set(1.05 * k, 1.05 * k, 1);
   }
   _updateLights(dt) {
     const base = this.theme.lightBase;
@@ -310,10 +401,24 @@ export class MazeEngine {
   update(now) {
     const dt = Math.max(0, Math.min(.05, (now - this.last) / 1000)); this.last = now;
     const p = this.players.get(this.localId);
-    if (p && p.hp) {
+    for (const pl of this.players.values()) if (pl.hero && pl !== p) { pl.controller.update(dt, IDLE_INPUT, this.camera); pl.hero.update(dt, pl.controller); this._groundDecals(pl); }
+    if (p?.hero) {
+      const c = p.controller, im = this.inputs, inp = this._input;
+      inp.axis = im.axis; inp.run = im.run; inp.jump = im.consumeJump();
+      c.update(dt, inp, this.camera);
+      p.hero.update(dt, c);
+      this._groundDecals(p);
+      if (c.events.includes('outOfWorld')) this.teleport(p.id, p.spawn);
+      if (c.inputStrength > .05) this.facing.copy(c.facing);
+      const pos = p.mesh.position, ground = c.grounded ? pos.y : c.collider.groundAt(pos.x, pos.z);
+      this.cameraCtl.update(dt, this._camGoal.set(pos.x, ground, pos.z), c.velocity);
+      this._placeCamera();
+      if (p.hp) this._worldTriggers(dt, now, p);
+    } else if (p && p.hp) {
+      // legacy capsule avatar (engine option hero: null)
       const forward = this.camera.getWorldDirection(new THREE.Vector3()); forward.y = 0; forward.normalize();
       const right = new THREE.Vector3().crossVectors(forward, this.camera.up).normalize();
-      const v = right.multiplyScalar(this.input.x).addScaledVector(forward, -this.input.y);
+      const ax = this.inputs.axis, v = right.multiplyScalar(ax.x).addScaledVector(forward, -ax.y);
       if (v.lengthSq() > .002) {
         if (v.length() > 1) v.normalize();
         this.facing.copy(v).normalize();
@@ -325,15 +430,9 @@ export class MazeEngine {
       const targetYaw = Math.atan2(this.facing.x, this.facing.z);
       let dy = targetYaw - p.model.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       p.model.rotation.y += dy * Math.min(1, dt * 14);
-      this.follow.lerp(p.mesh.position, 1 - Math.exp(-9 * dt));
+      this.cameraCtl.update(dt, p.mesh.position);
       this._placeCamera();
-      const shop = this.world?.shop;
-      if (shop && now - this.lastShop > 1500 && Math.hypot(p.mesh.position.x - shop.position[0], p.mesh.position.z - shop.position[2]) < shop.radius) {
-        this.lastShop = now; this.onEvent({ type: 'shop', playerId: p.id }); if (this.demoCombat) this.teleport(p.id, p.spawn);
-      }
-      const region = this.world?.regions.find(r => { const [x, z, w, d] = r.bounds; return p.mesh.position.x >= x && p.mesh.position.x < x + w && p.mesh.position.z >= z && p.mesh.position.z < z + d; });
-      if (region?.id !== this.currentRegion) { this.currentRegion = region?.id; this.onEvent({ type: 'region', region }); }
-      this._updateOcclusion(dt, p);
+      this._worldTriggers(dt, now, p);
     }
     this._updateLights(dt);
     this._updateAnims(dt, now);
@@ -344,7 +443,7 @@ export class MazeEngine {
     this.effects = this.effects.filter(e => { if (now >= e.end) { e.mesh.removeFromParent(); e.mesh.geometry?.dispose(); e.mesh.material?.dispose?.(); e.mesh.dispose?.(); return false; } return true; });
     for (const pl of this.players.values()) {
       pl.barRoot.quaternion.copy(this.camera.quaternion);
-      if (pl.hit) { const k = Math.max(0, 1 - (now - pl.hit) / 250); pl.model.scale.setScalar(1 + k * .15); if (!k) pl.hit = 0; }
+      if (pl.hit && !pl.hero) { const k = Math.max(0, 1 - (now - pl.hit) / 250); pl.model.scale.setScalar(1 + k * .15); if (!k) pl.hit = 0; }
     }
     if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.camera);
     this._watchPerf(dt);
@@ -357,6 +456,8 @@ export class MazeEngine {
 
   destroy() {
     this.renderer.setAnimationLoop(null); this.observer.disconnect();
+    this.inputs.dispose(); this._unbindWheel();
+    for (const p of this.players.values()) this._disposePlayer(p);
     disposeGeometries(this.worldGroup); this.post?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove();
   }
 }
