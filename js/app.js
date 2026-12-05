@@ -330,6 +330,43 @@ export async function joinRoom(roomCode, nickname) {
     }
 }
 
+async function startGame() {
+    setError();
+
+    if (!currentRoomId || !isHost) {
+        setError("只有房主可以開始遊戲。");
+        return;
+    }
+
+    if (playerCount < 2) {
+        setError("需要至少兩位玩家才能開始遊戲。");
+        return;
+    }
+
+    startGameButton.disabled = true;
+
+    try {
+        const { data, error } = await supabase.rpc(
+            "start_game",
+            {
+                p_room_id: currentRoomId
+            }
+        );
+
+        if (error) throw error;
+
+        setStatus("遊戲開始成功！");
+        startStatusElement.textContent = "遊戲已開始";
+
+        console.log("Game started at:", data);
+
+    } catch (error) {
+        setError(error.message);
+        console.error(error);
+
+        updateHostControls();
+    }
+}
 
 roomCodeInput.addEventListener("input", () => {
     roomCodeInput.value = roomCodeInput.value
@@ -338,14 +375,8 @@ roomCodeInput.addEventListener("input", () => {
         .slice(0, 6);
 });
 
-startGameButton.addEventListener("click", () => {
-    if (!isHost) return;
-    if (playerCount < 2) {
-        setError("需要至少兩位玩家才能開始遊戲。");
-        return;
-    }
-
-    setStatus("測試：房主已點擊 Start Game！");
+startGameButton.addEventListener("click", async () => {
+    await startGame();
 });
 
 createRoomButton.addEventListener("click", async () => {
