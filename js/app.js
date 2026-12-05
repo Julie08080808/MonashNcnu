@@ -8,6 +8,12 @@ const joinRoomButton = document.getElementById("join-room");
 const errorElement = document.getElementById("error-message");
 const currentRoomElement = document.getElementById("current-room");
 const playerListElement = document.getElementById("player-list");
+const joinInfoElement = document.createElement("div");
+joinInfoElement.setAttribute("role", "status");
+errorElement.after(joinInfoElement);
+const playerSyncElement = document.createElement("div");
+playerSyncElement.setAttribute("role", "status");
+playerListElement.after(playerSyncElement);
 const hostControlsElement = document.getElementById("host-controls");
 const startGameButton = document.getElementById("start-game");
 const startStatusElement = document.getElementById("start-status");
@@ -17,7 +23,19 @@ const gameRoomCodeElement = document.getElementById("game-room-code");
 const gameNicknameElement = document.getElementById("game-nickname");
 const gameTimeElement = document.getElementById("game-time");
 
+const resultScreen = document.getElementById("result-screen");
+const resultRoomCodeElement = document.getElementById("result-room-code");
+const testFinishGameButton = document.getElementById("test-finish-game");
+const finishStatusElement = document.createElement("div");
+finishStatusElement.setAttribute("role", "status");
+const retryFinishButton = document.createElement("button");
+retryFinishButton.type = "button";
+retryFinishButton.textContent = "重試結束遊戲";
+retryFinishButton.hidden = true;
+gameScreen.append(finishStatusElement, retryFinishButton);
+
 const GAME_DURATION_MS = 300000;
+const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
 let currentRoomId = null;
 let currentRoomCode = null;
@@ -34,8 +52,8 @@ let roomRefreshVersion = 0;
 let playerRefreshVersion = 0;
 let startPending = false;
 let countdownInterval = null;
-let timeUpTimeout = null;
-let timeUpMessage = null;
+let finishPending = false;
+let finishRetryTimeout = null;
 
 function setStatus(message, isError = false) {
     statusElement.textContent = message;
@@ -196,8 +214,16 @@ function subscribeToPlayers(roomId, visit) {
             filter: "room_id=eq." + roomId
         }, refresh);
 
+    void refresh();
     playersChannel.subscribe((status) => {
-        if (status === "SUBSCRIBED") void refresh();
+        if (visit !== roomVisit) return;
+
+        if (status === "SUBSCRIBED") {
+            playerSyncElement.textContent = "";
+            void refresh();
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            playerSyncElement.textContent = "玩家名單即時同步失敗，名單可能不是最新狀態。";
+        }
     });
 }
 
@@ -208,13 +234,24 @@ function showGameScreen() {
     gameScreen.hidden = false;
 }
 
+function showResultScreen() {
+    resultRoomCodeElement.textContent = currentRoomCode;
+    lobbyScreen.hidden = true;
+    gameScreen.hidden = true;
+    resultScreen.hidden = false;
+}
+
+function updateFinishControls() {
+    const playing = currentRoomStatus === "playing";
+    const busy = finishPending || finishRetryTimeout !== null;
+    testFinishGameButton.hidden = !isLocalDevelopment || !playing || !isHost;
+    testFinishGameButton.disabled = testFinishGameButton.hidden || busy;
+    retryFinishButton.disabled = !playing || busy;
+}
+
 function stopCountdown() {
     clearInterval(countdownInterval);
     countdownInterval = null;
-    clearTimeout(timeUpTimeout);
-    timeUpTimeout = null;
-    timeUpMessage?.remove();
-    timeUpMessage = null;
 }
 
 function updateCountdown() {
@@ -227,11 +264,7 @@ function updateCountdown() {
     if (remainingSeconds > 0) return;
 
     stopCountdown();
-    timeUpMessage = document.createElement("div");
-    timeUpMessage.setAttribute("role", "status");
-    gameTimeElement.after(timeUpMessage);
-    timeUpMessage.textContent = "Time Up";
-    timeUpTimeout = setTimeout(stopCountdown, 3000);
+    void finishGame(3);
 }
 
 function startCountdown(startedAt) {
@@ -250,10 +283,11 @@ function startCountdown(startedAt) {
 }
 
 function handleRoomState(room) {
-    if (room.id !== currentRoomId) return;
+    if (room.id !== currentRoomId || currentRoomStatus === "finished") return;
 
     currentRoomStatus = room.status;
     updateHostControls();
+    updateFinishControls();
 
     if (currentRoomStatus === "playing") {
         if (gameScreen.hidden) showGameScreen();
@@ -263,6 +297,17 @@ function handleRoomState(room) {
 
     stopCountdown();
     currentStartedAt = null;
+    clearTimeout(finishRetryTimeout);
+    finishRetryTimeout = null;
+    finishStatusElement.textContent = "";
+    retryFinishButton.hidden = true;
+
+    if (currentRoomStatus === "finished") {
+        showResultScreen();
+        return;
+    }
+
+    resultScreen.hidden = true;
     lobbyScreen.hidden = false;
     gameScreen.hidden = true;
 }
@@ -324,10 +369,13 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
     isHost = hostId === currentUserId;
     playerCount = 0;
     startPending = false;
+    finishPending = false;
+    currentRoomStatus = "waiting";
     handleRoomState({ id: roomId, status: "waiting" });
 
     currentRoomElement.textContent = roomCode;
     playerListElement.replaceChildren();
+    playerSyncElement.textContent = "";
     setError();
 
     await Promise.all(previousChannels.map((channel) => supabase.removeChannel(channel)));
@@ -337,6 +385,7 @@ async function enterRoom(roomId, roomCode, hostId, nickname) {
 }
 
 export async function createRoom(nickname) {
+    joinInfoElement.textContent = "";
     setError();
     setButtonsDisabled(true);
 
@@ -395,6 +444,7 @@ export async function createRoom(nickname) {
 
 
 export async function joinRoom(roomCode, nickname) {
+    joinInfoElement.textContent = "";
     setError();
     setButtonsDisabled(true);
 
@@ -435,7 +485,6 @@ export async function joinRoom(roomCode, nickname) {
 
         if (existingError) throw existingError;
 
-        // 尚未加入才新增玩家
         if (!existingPlayer) {
             const { error: playerError } = await supabase
                 .from("players")
@@ -448,13 +497,12 @@ export async function joinRoom(roomCode, nickname) {
             if (playerError) throw playerError;
         }
 
-        // 進入房間並判斷是否為房主
-        await enterRoom(
-            room.id,
-            room.room_code,
-            room.host_id,
-            existingPlayer?.nickname ?? nickname
-        );
+        const registeredNickname = existingPlayer?.nickname ?? nickname;
+        await enterRoom(room.id, room.room_code, room.host_id, registeredNickname);
+
+        if (existingPlayer && currentRoomId === room.id) {
+            joinInfoElement.textContent = "你已使用此登入身分加入房間，目前暱稱為：" + registeredNickname + "。";
+        }
 
     } catch (error) {
         setError(error.message);
@@ -514,6 +562,61 @@ async function startGame() {
         }
     }
 }
+
+async function finishGame(deadlineRetries = 0) {
+    if (!currentRoomId || currentRoomStatus !== "playing" || finishPending || finishRetryTimeout !== null) return;
+
+    const targetRoomId = currentRoomId;
+    const visit = roomVisit;
+    finishPending = true;
+    retryFinishButton.hidden = true;
+    finishStatusElement.textContent = countdownInterval === null && Number.isFinite(currentStartedAt)
+        ? "Time Up · 正在確認遊戲結束…"
+        : "正在確認遊戲結束…";
+    updateFinishControls();
+
+    try {
+        const { data, error } = await supabase.rpc("finish_game", { p_room_id: targetRoomId });
+        if (visit !== roomVisit || currentRoomStatus !== "playing") return;
+        if (error) throw error;
+        if (data !== true) throw new Error("伺服器未確認遊戲結束。");
+
+        await refreshRoom(targetRoomId, visit);
+        if (visit === roomVisit && currentRoomStatus === "playing") {
+            throw new Error("尚未同步遊戲結束狀態。");
+        }
+    } catch (error) {
+        if (visit !== roomVisit || currentRoomStatus !== "playing") return;
+
+        if (error.code === "PT409" && deadlineRetries > 0) {
+            // The client clock can reach zero before the database clock.
+            finishRetryTimeout = setTimeout(() => {
+                finishRetryTimeout = null;
+                if (visit === roomVisit) void finishGame(deadlineRetries - 1);
+            }, 1000);
+            return;
+        }
+
+        finishStatusElement.textContent = error.code === "PT409"
+            ? "伺服器的遊戲時間尚未結束，請稍後重試。"
+            : "無法確認遊戲結束，請重試。" + (error.message ? " " + error.message : "");
+        retryFinishButton.hidden = countdownInterval !== null || !Number.isFinite(currentStartedAt);
+    } finally {
+        if (visit === roomVisit) {
+            finishPending = false;
+            updateFinishControls();
+        }
+    }
+}
+
+// TODO: Remove or reconsider early host termination before production.
+testFinishGameButton.textContent = "測試結束（僅供開發）";
+testFinishGameButton.addEventListener("click", () => {
+    if (isLocalDevelopment && isHost) void finishGame();
+});
+retryFinishButton.addEventListener("click", () => {
+    if (!retryFinishButton.hidden) void finishGame();
+});
 
 roomCodeInput.addEventListener("input", () => {
     roomCodeInput.value = roomCodeInput.value

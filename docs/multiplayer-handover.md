@@ -1,0 +1,38 @@
+# Multiplayer handover
+
+## Architecture
+
+Glitch Street is a static HTML, CSS, and JavaScript app. Supabase provides anonymous authentication, PostgreSQL storage, room RPCs, and Realtime Postgres Changes. Anonymous users in separate browser profiles get independent authenticated sessions.
+
+- `js/supabase-client.js` creates the shared Supabase client from the configured project URL and publishable key.
+- `js/app.js` owns authentication, lobby membership, room and player subscriptions, the countdown, and screen transitions.
+- `rooms` stores the room code, host, status, shared start time, and map data. `players` stores room membership and registered nicknames. `match_logs` exists in the database. The current lifecycle has no match-log writes.
+
+## Lifecycle and integration points
+
+| State | Current behavior |
+| --- | --- |
+| `waiting` | Players create or join a room. The host can start once at least two distinct players are registered. |
+| `playing` | Clients receive the room status and count down five minutes from the database's `started_at`. The HUD shows placeholder HP and weapon values. |
+| `finished` | Clients show the result screen after reading the database state or receiving its Realtime update. The screen shows the room code. |
+
+- `start_game(p_room_id UUID) RETURNS TIMESTAMPTZ` checks the authenticated host, waiting state, and player count, then locks in the start time and transitions the room to playing.
+- `finish_game(p_room_id UUID) RETURNS BOOLEAN` locks the room row and verifies authenticated membership. It allows the host to finish early and any member to finish at or after the server deadline. An authorized repeat call for a finished room returns true.
+- The lobby uses `getAnonymousUser()`, `createRoom()`, `joinRoom()`, and `enterRoom()`. Synchronization uses `refreshPlayers()`, `subscribeToPlayers()`, `refreshRoom()`, `subscribeToRoom()`, and `handleRoomState()`.
+- `startGame()` and `finishGame()` call the RPCs. `startCountdown()`, `stopCountdown()`, `showGameScreen()`, and `showResultScreen()` are lifecycle hooks within the app module.
+- Proposed integration points include initializing and disposing a Three.js scene on screen transitions, and adapting validated AI-generated maps and items for the game runtime. Position synchronization, combat, winner calculation, and AI integration are future work.
+
+## Run and verify locally
+
+1. Use the team's Supabase configuration with anonymous sign-in and Realtime enabled for `rooms` and `players`. For a new development project with the existing tables and access policies in place, apply `sql/start_game.sql` and then `sql/finish_game.sql` through the Supabase SQL Editor.
+2. Serve the repo with an existing static server, for example `python -m http.server 8000`, and open `http://localhost:8000/`. Use the local runner at `/tests/test.html` when the ignored test files are available.
+3. Use two different browser profiles, different browsers, or a regular session and a private session. Tabs in the same browser profile can share the same Supabase session. Test rejoining as the same user separately and verify that the registered nickname is retained and the player count stays the same.
+4. In isolated test rooms, verify host-only Start and the two-player minimum, player-list refresh and recovery, synchronized game entry and countdown, local host test finish, guest early-finish rejection, automatic finish at zero, result-screen synchronization, and duplicate finish requests. Verify on a non-loopback host that the development button is hidden and a failed automatic finish offers a retry.
+
+## Test status and limitations
+
+The provided baseline was 21 passed, 0 failed, and 10 skipped. The local runner preserves those checks and adds four static cleanup checks. Its live Supabase checks require a configured project and an existing session. For Task 03-F, all 20 static checks and the mocked lifecycle scenarios passed offline. The five live integration checks and ten manual scenarios still require a live environment.
+
+Countdown displays depend on the device clock. PostgreSQL enforces the finish deadline. Completion requires a request from a connected client, and the player list can be stale while Realtime is unavailable.
+
+**Before production:** Review the server-side early host permission in `finish_game`. The development button appears only on `localhost` and `127.0.0.1`. An authenticated host who belongs to the room can still call the RPC directly before the deadline.
