@@ -131,7 +131,9 @@ export class RoomUI {
           <p class="ro-winner">🏆 ${esc(res.ranking[0]?.name)} 獲勝 <small>${reason}</small></p>
           <table class="ro-rank"><tr><th>#</th><th>玩家</th><th>角色</th><th>擊倒</th><th>倒下</th><th>傷害</th></tr>
           ${res.ranking.map(p => `<tr class="${p.id === s.me ? 'me' : ''}"><td>${p.rank}</td><td>${esc(p.name)}${p.alive ? '' : ' <span class="muted">（離開）</span>'}</td><td>${heroTag(p.heroId)}</td><td>${p.kills}</td><td>${p.deaths ?? 0}</td><td>${p.damageDealt}</td></tr>`).join('')}</table>`;
-        body += `<div class="ro-actions">${s.isHost ? '<button class="primary" data-a="again">再來一局</button>' : '<span class="muted">等待房主開新局…</span>'}<button data-a="leave">離開</button></div>`;
+        body += this.embedded
+          ? '<p class="ro-wait">正在進入結算畫面…</p>' // index.html：結算畫面和「回到主畫面」由 js/game-app.js 負責
+          : `<div class="ro-actions">${s.isHost ? '<button class="primary" data-a="again">再來一局</button>' : '<span class="muted">等待房主開新局…</span>'}<button data-a="leave">離開</button></div>`;
         break;
       }
     }

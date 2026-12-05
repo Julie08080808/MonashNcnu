@@ -122,9 +122,14 @@
 
     <main class="result-screen" id="result-screen" hidden>
         <section class="result-card">
-            <h1>遊戲結束</h1>
-            <p>房間 <strong id="result-room-code">---</strong></p>
-            <p>戰績與勝負計算尚未實作</p>
+            <p class="result-kicker">遊戲結束 · 房間 <strong id="result-room-code">---</strong></p>
+            <h1 id="result-title">遊戲結束</h1>
+            <p id="result-mine" class="result-mine" hidden></p>
+            <div id="result-table" class="result-table-wrap"></div>
+            <p id="result-sync" class="result-sync"></p>
+            <div class="result-actions">
+                <button id="back-home" type="button">回到主畫面</button>
+            </div>
         </section>
     </main>
 

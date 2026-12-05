@@ -230,6 +230,8 @@ export class GameServer {
     this.startAt = now(); this.endAt = this.startAt + R.matchSeconds * 1000;
     this._setPhase('match');
     this._all('matchStart', this._matchStartPayload());
+    // 開打前其他人都離開了（例如拍道具時關掉頁面）：一個人打 5 分鐘沒有意義，直接結算
+    if (ps.length < 2) this._endMatch('lastStanding');
   }
   _matchStartPayload() {
     const R = this.rules, ps = [...this.players.values()].filter(p => !p.left && p.hp !== undefined);
