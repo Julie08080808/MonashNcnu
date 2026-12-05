@@ -14,8 +14,8 @@ import { InputManager } from './systems/InputManager.js';
 import { CameraController } from './systems/CameraController.js';
 import { WorldCollision, CharacterCollider } from './characters/core/CharacterCollider.js';
 import { CharacterController } from './characters/core/CharacterController.js';
-import { getCharacterConfig, STATES } from './characters/config/characterConfig.js';
-import { HERO_BUILDERS } from './characters/heroes/WindHero.js';
+import { getCharacterConfig, STATES, DEFAULT_CHARACTER } from './characters/config/characterConfig.js';
+import { HERO_BUILDERS } from './characters/heroes/ChibiHero.js';
 
 export { generateWorld, normalizeSceneSpec, checkConnectivity, DEFAULT_TEMPLATES };
 
@@ -44,9 +44,35 @@ function legacyGround(world) {
 
 const IDLE_INPUT = Object.freeze({ axis: Object.freeze({ x: 0, y: 0 }), run: false, jump: false });
 
+/** Fake controller for a network-driven character: eases toward the server pose and exposes speed for the animator. */
+class RemoteMotion {
+  constructor() { this.velocity = new THREE.Vector3(); this.grounded = true; this.events = []; this.landImpact = 0; this.yaw = 0; this._prev = new THREE.Vector3(); }
+  get horizontalSpeed() { return Math.hypot(this.velocity.x, this.velocity.z); }
+  step(dt, pl) {
+    const pos = pl.mesh.position, k = 1 - Math.exp(-dt * 12);
+    this._prev.copy(pos); pos.lerp(pl.net.pos, k);
+    if (dt > 0) { const vx = (pos.x - this._prev.x) / dt, vy = (pos.y - this._prev.y) / dt, vz = (pos.z - this._prev.z) / dt; this.velocity.set(this.velocity.x * .6 + vx * .4, vy, this.velocity.z * .6 + vz * .4); }
+    let d = pl.net.yaw - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * 14);
+    pl.model.rotation.y = this.yaw;
+  }
+}
+/** Small billboard with a player's name above the HP bar. */
+function nameTag(text, color) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d'); g.font = 'bold 30px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 6; g.strokeStyle = '#0b121acc'; g.strokeText(text, 128, 34); g.fillStyle = color; g.fillText(text, 128, 34);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false }));
+  sp.scale.set(1.6, .4, 1); sp.renderOrder = 10; sp.userData.noShadow = true;
+  return sp;
+}
+
 export class MazeEngine {
-  constructor(container, { onEvent = () => {}, demoCombat = true, theme = {}, quality = 'auto', hero = 'wind_hero', heroOverrides = {} } = {}) {
+  constructor(container, { onEvent = () => {}, demoCombat = true, theme = {}, quality = 'auto', hero = DEFAULT_CHARACTER, heroOverrides = {}, authority = 'local' } = {}) {
     this.container = container; this.onEvent = onEvent; this.demoCombat = demoCombat;
+    // authority 'local' = single-player demo (this client applies damage); 'server' = multiplayer: hits are
+    // only reported (netHits / netEffect events) and HP changes arrive from the server via setHP().
+    this.authority = authority; this.statuses = []; this.spectateId = null;
     this.heroId = hero; this.heroOverrides = heroOverrides; // hero = null → legacy capsule avatar
     this.scene = new THREE.Scene();
     this.camera = new THREE.OrthographicCamera(-6, 6, 8, -8, .1, 220);
@@ -74,7 +100,7 @@ export class MazeEngine {
 
     this.worldGroup = new THREE.Group(); this.scene.add(this.worldGroup);
     this.players = new Map(); this.effects = []; this.facing = new THREE.Vector3(1, 0, 0);
-    this.lastAttack = -Infinity; this.last = performance.now();
+    this.lastAttack = -Infinity; this.lastSkill = -Infinity; this.timers = []; this.last = performance.now();
     this.anchors = []; this.anims = []; this.occluders = []; this.pool = []; this.collision = null;
     this.frameStats = { t: 0, n: 0, slow: 0 };
     this._input = { axis: null, run: false, jump: false }; this._camGoal = new THREE.Vector3();
@@ -123,7 +149,7 @@ export class MazeEngine {
     disposeGeometries(this.worldGroup); this.apron?.removeFromParent();
     for (const p of this.players.values()) this._disposePlayer(p);
     this.players.clear(); this.localId = null;
-    for (const e of this.effects) disposeGeometries(e.mesh); this.effects = []; this.lastAttack = -Infinity;
+    for (const e of this.effects) disposeGeometries(e.mesh); this.effects = []; this.timers = []; this.lastAttack = this.lastSkill = -Infinity;
 
     const assets = [...buildGround(world.ground?.length ? world.ground : legacyGround(world))];
     for (const o of world.objects) {
@@ -165,11 +191,11 @@ export class MazeEngine {
   }
 
   /* ---------------------------------------------------------------- players */
-  addPlayer({ id, position, hp = 100, color: col, element = 'fire', local = false, hero }) {
+  addPlayer({ id, position, hp = 100, color: col, element = 'fire', local = false, hero, remote = false, name = '', kind }) {
     if (this.players.has(id)) this.removePlayer(id);
     const heroId = hero !== undefined ? hero : local ? this.heroId : null;
     if (heroId) {
-      try { return this._addHero({ id, position, hp, local, heroId }); }
+      try { return this._addHero({ id, position, hp, local, heroId, remote, name }); }
       catch (err) { console.error('[hero] failed to create character, using legacy avatar', err); this.onEvent({ type: 'characterLoad', phase: 'fallback', error: err.message }); }
     }
     const c = col || (local ? 0x45d9ff : ELEMENTS[element] || 0xf66b63);
@@ -196,15 +222,15 @@ export class MazeEngine {
     const barRoot = new THREE.Group(); barRoot.add(bg); bar.position.z = .02; bg.position.y = bar.position.y = 0; barRoot.position.y = 1.95; barRoot.add(bar); g.add(barRoot);
     g.position.set(...position);
     this.scene.add(g);
-    const p = { id, mesh: g, model, hp, bar, barRoot, element, spawn: [...position], hit: 0 };
+    const p = { id, mesh: g, model, hp, bar, barRoot, element, spawn: [...position], hit: 0, kind: kind || (local ? 'player' : 'capsule') };
     this.players.set(id, p); this.setHP(p, hp);
     if (!local) model.rotation.y = Math.random() * Math.PI * 2;
     if (local) { this.localId = id; this.follow.copy(g.position); this._placeCamera(); }
     return p;
   }
   /* Playable character: model (BaseCharacter subclass) + shared controller / collider. */
-  _addHero({ id, position, hp, local, heroId }) {
-    const config = getCharacterConfig(heroId, this.heroOverrides);
+  _addHero({ id, position, hp, local, heroId, remote = false, name = '' }) {
+    const config = getCharacterConfig(heroId, local ? this.heroOverrides : {});
     const Builder = HERO_BUILDERS[config.model.builder];
     if (!Builder) throw Error(`no model builder "${config.model.builder}"`);
     const hero = new Builder(config, { onEvent: this.onEvent }).init();
@@ -224,14 +250,16 @@ export class MazeEngine {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1, .08, .03), barMat); bar.position.z = .02;
     const barRoot = new THREE.Group(); barRoot.position.y = 2.05; barRoot.add(bg, bar); g.add(barRoot);
     own.push(ringMat, bgMat, barMat, bg.geometry, bar.geometry);
+    if (name) { const tag = nameTag(name, local ? '#6dffb0' : config.color); tag.position.y = .26; barRoot.add(tag); own.push(tag.material, tag.material.map); }
     for (const m of [ring, halo, shadow, bg, bar]) m.userData.noShadow = true;
     const spawn = this.collision ? this.collision.findSafeSpawn(position, config.collision.radius) : [...position];
     this.scene.add(g);
     controller.teleport(...spawn);
-    const p = { id, mesh: g, model: hero.model, hero, controller, decals, shadow, own, hp, bar, barRoot, element: config.element, spawn, hit: 0, config };
+    const p = { id, mesh: g, model: hero.model, hero, controller, decals, shadow, own, hp, bar, barRoot, element: config.element, spawn, hit: 0, config, kind: 'player', name, remote };
+    if (remote) p.net = { pos: g.position.clone(), yaw: 0, motion: new RemoteMotion() };
     this.players.set(id, p); this.setHP(p, hp);
     if (local) { this.localId = id; this.cameraCtl.snap(g.position); this._placeCamera(); }
-    else controller.setYaw(Math.random() * Math.PI * 2);
+    else controller.setYaw(remote ? 0 : Math.random() * Math.PI * 2);
     return p;
   }
   _disposePlayer(p) {
@@ -243,7 +271,8 @@ export class MazeEngine {
   removePlayer(id) { const p = this.players.get(id); if (p) { this._disposePlayer(p); this.players.delete(id); } }
   setHP(p, hp) {
     const prev = p.hp;
-    p.hp = Math.max(0, Math.min(100, hp)); p.bar.scale.x = Math.max(.001, p.hp / 100); p.bar.position.x = (p.hp / 100 - 1) / 2;
+    const max = p.maxHp || 100;
+    p.hp = Math.max(0, Math.min(max, hp)); p.bar.scale.x = Math.max(.001, p.hp / max); p.bar.position.x = (p.hp / max - 1) / 2;
     if (!p.hero) { p.mesh.visible = p.hp > 0; return; }
     const h = p.hero; h.hp = p.hp;
     if (p.hp <= 0 && h.alive) { h.alive = false; h.animator?.trigger(STATES.DEATH); }
@@ -260,41 +289,218 @@ export class MazeEngine {
     if (p.controller) p.controller.teleport(...position); else p.mesh.position.set(...position);
     if (id === this.localId) { this.cameraCtl.snap(p.mesh.position); this._placeCamera(); }
   }
+  /** Network: latest authoritative pose of a remote player ({ p:[x,y,z], yaw, g:grounded }). Interpolated per frame. */
+  setRemoteState(id, s) {
+    const p = this.players.get(id); if (!p?.net || !s?.p) return;
+    p.net.pos.set(s.p[0], s.p[1], s.p[2]); p.net.yaw = s.yaw ?? p.net.yaw; p.net.motion.grounded = s.g ?? true;
+    if (p.mesh.position.distanceToSquared(p.net.pos) > 16) p.mesh.position.copy(p.net.pos); // teleports / respawns snap
+  }
+  /** Local pose for sending to the server. */
+  localState() {
+    const p = this.players.get(this.localId); if (!p) return null;
+    const pos = p.mesh.position;
+    return { p: [+pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2)], yaw: +(p.controller?.yaw ?? 0).toFixed(3), g: p.controller?.grounded ?? true, s: p.hero?.state };
+  }
+  /** Timed status on the local player: { kind:'slow'|'speedBoost', value, ms }. */
+  applyStatus({ kind, value, ms }) { this.statuses.push({ kind, value, until: performance.now() + ms }); }
+  /** Follow another player with the camera (after being eliminated). null = back to the local player. */
+  spectate(id) { this.spectateId = id; }
   reset() { const p = this.players.get(this.localId); if (p) { this.teleport(p.id, p.spawn); this.setHP(p, 100); } for (const e of this.players.values()) this.setHP(e, 100); }
   syncPlayers(states) { for (const s of states) { let p = this.players.get(s.id); if (!p) p = this.addPlayer(s); if (s.position) p.mesh.position.set(...s.position); if (s.hp != null) this.setHP(p, s.hp); if (s.element) p.element = s.element; } }
 
   /* ---------------------------------------------------------------- combat */
-  attack({ element = 'fire', damage = 20, range = 3, angle = 100, cooldown = 650 } = {}) {
-    const p = this.players.get(this.localId), now = performance.now();
-    if (!p || !p.hp || now - this.lastAttack < cooldown) return false;
-    this.lastAttack = now; p.element = element;
-    p.hero?.play(STATES.ATTACK);
-    const origin = p.mesh.position.clone(), dir = this.facing.clone();
-    const shape = new THREE.Shape(); shape.moveTo(0, 0);
-    for (let i = 0; i <= 40; i++) { const a = -angle * Math.PI / 360 + i * angle * Math.PI / 180 / 40; shape.lineTo(Math.cos(a) * range, -Math.sin(a) * range); }
-    shape.closePath();
-    const color = new THREE.Color(ELEMENTS[element] || 0xffffff);
-    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(1.8), transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-    m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
-    m.position.copy(origin); m.position.y = .1;
-    this.scene.add(m); this.effects.push({ mesh: m, end: now + 380, dur: 380, op: .5 });
-    const flash = new THREE.PointLight(color, 12, 6, 2); flash.position.copy(origin).add(new THREE.Vector3(0, 1, 0)).addScaledVector(dir, 1.2);
-    this.scene.add(flash); this.effects.push({ mesh: flash, end: now + 220, dur: 220, light: 12 });
+  /** Switch the local player's character (keeps position, restores full HP). */
+  setHero(id) {
+    this.heroId = id;
+    const p = this.players.get(this.localId);
+    if (!p || !this.world) return null;
+    const pos = p.mesh.position.toArray(), yaw = p.controller?.yaw ?? 0, spawn = p.spawn;
+    this.removePlayer(p.id);
+    const np = this.addPlayer({ id: p.id, position: pos, local: true });
+    np.spawn = spawn; np.controller?.setYaw(yaw);
+    this.lastAttack = this.lastSkill = -Infinity; this.timers = []; // pending skill hits belonged to the old hero
+    for (const fx of this.effects) if (fx.follow === p) fx.end = 0;
+    this.onEvent({ type: 'hero', id, config: np.config });
+    return np;
+  }
+  get localConfig() { return this.players.get(this.localId)?.config || null; }
+
+  /* ---------------------------------------------------------------- combat */
+  _fx(mesh, dur, { op = .5, grow = .15, follow = null, light = 0 } = {}) {
+    const now = performance.now();
+    this.scene.add(mesh); this.effects.push({ mesh, end: now + dur, dur, op, grow, follow, light });
+    return mesh;
+  }
+  _flash(color, pos, intensity = 12, dur = 220) { const l = new THREE.PointLight(color, intensity, 6, 2); l.position.copy(pos); this._fx(l, dur, { light: intensity }); }
+  _glowMat(color, op = .5) { return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.8), transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }); }
+  /** Damage every living enemy for which test(e, delta, dist) is true (line of sight checked). */
+  _hitEnemies(p, origin, test, damage, element) {
     const hits = [];
-    if (this.demoCombat) {
-      for (const e of this.players.values()) {
-        if (e === p || !e.hp) continue;
-        const delta = e.mesh.position.clone().sub(origin), dist = delta.length();
-        if (dist > range || dist < .001 || delta.normalize().dot(dir) < Math.cos(angle * Math.PI / 360)) continue;
-        let blocked = false;
-        for (let t = .15; t < dist; t += .15) if (!this.valid(origin.x + delta.x * t, origin.z + delta.z * t, .01)) { blocked = true; break; }
-        if (blocked) continue;
-        const amount = calculateDamage(damage, element, e.element); this.setHP(e, e.hp - amount); e.hit = now;
-        hits.push({ id: e.id, damage: amount, hp: e.hp });
+    if (!this.demoCombat && this.authority === 'local') return hits;
+    for (const e of this.players.values()) {
+      if (e === p || !e.hp) continue;
+      const delta = e.mesh.position.clone().sub(origin); delta.y = 0;
+      const dist = delta.length();
+      if (!test(e, delta, dist)) continue;
+      let blocked = false;
+      for (let t = .15; t < dist; t += .15 / Math.max(1, dist)) if (!this.valid(origin.x + delta.x * t, origin.z + delta.z * t, .01)) { blocked = true; break; }
+      if (blocked) continue;
+      const raw = calculateDamage(damage, element, e.element);
+      e.hit = performance.now();
+      if (this.authority === 'server') hits.push({ id: e.id, raw, element, damage: raw });
+      else { const amount = this.damagePlayer(e.id, raw); hits.push({ id: e.id, damage: amount, hp: e.hp }); }
+    }
+    if (this.authority === 'server' && hits.length && p.id === this.localId) this.onEvent({ type: 'netHits', source: p.id, hits });
+    return hits;
+  }
+  /** Apply damage to a player, honouring the character's defense and any active shield. Returns damage dealt. */
+  damagePlayer(id, amount) {
+    const e = this.players.get(id); if (!e || !e.hp) return 0;
+    let k = e.config?.combat?.damageTakenMultiplier ?? 1;
+    if (e.shieldUntil && performance.now() < e.shieldUntil) k *= e.shieldFactor ?? .5;
+    const dmg = Math.max(1, Math.round(amount * k));
+    this.setHP(e, e.hp - dmg);
+    return dmg;
+  }
+
+  /**
+   * Normal attack. With no arguments the local character's own attack is used (弧形刃光, 紫色雷箭…);
+   * the 五行 buttons pass an element and keep the character's damage / range.
+   */
+  attack(opts = {}) {
+    const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now();
+    const cfg = p?.config, na = cfg?.normalAttack || {};
+    const element = opts.element || cfg?.element || 'fire';
+    const damage = opts.damage ?? cfg?.combat?.damage ?? 20;
+    const range = opts.range ?? cfg?.combat?.range ?? 3;
+    const angle = opts.angle ?? na.angle ?? 100;
+    const shapeKind = opts.shape || na.shape || 'arc';
+    const cooldown = opts.cooldown ?? cfg?.combat?.attackCooldown ?? 650;
+    if (!p || !p.hp || (!visual && now - this.lastAttack < cooldown)) return false;
+    if (!visual) this.lastAttack = now;
+    p.element = element;
+    p.hero?.play(STATES.ATTACK);
+    const origin = p.mesh.position.clone(), dir = opts.dir ? new THREE.Vector3(opts.dir[0], 0, opts.dir[2]).normalize() : this.facing.clone();
+    if (opts.dir && p.controller) p.controller.setYaw(Math.atan2(dir.x, dir.z));
+    const color = new THREE.Color(opts.element ? (ELEMENTS[element] || 0xffffff) : (cfg?.color || ELEMENTS[element] || 0xffffff));
+    let hits;
+    if (shapeKind === 'line') { // projectile-style beam (雷箭 / 種子彈 / 能量彈)
+      const width = na.width ?? .6;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(range, width * .6), this._glowMat(color, .6));
+      m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
+      m.position.copy(origin).addScaledVector(dir, range / 2 + .3); m.position.y = .9;
+      this._fx(m, 260, { op: .7, grow: .05 });
+      const head = new THREE.Mesh(new THREE.SphereGeometry(.18, 12, 8), this._glowMat(color, .9));
+      head.position.copy(origin).addScaledVector(dir, range + .3); head.position.y = .9;
+      this._fx(head, 300, { op: .9, grow: 1.2 });
+      hits = visual ? [] : this._hitEnemies(p, origin, (e, d) => { const along = d.dot(dir), perp = Math.abs(d.x * dir.z - d.z * dir.x); return along > 0 && along < range + .4 && perp < width / 2 + .35; }, damage, element);
+    } else {
+      const shape = new THREE.Shape(); shape.moveTo(0, 0);
+      for (let i = 0; i <= 40; i++) { const a = -angle * Math.PI / 360 + i * angle * Math.PI / 180 / 40; shape.lineTo(Math.cos(a) * range, -Math.sin(a) * range); }
+      shape.closePath();
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), this._glowMat(color, .5));
+      m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
+      m.position.copy(origin); m.position.y = .1;
+      this._fx(m, 380, { op: .5 });
+      hits = visual ? [] : this._hitEnemies(p, origin, (e, d, dist) => dist <= range && dist > .001 && d.clone().normalize().dot(dir) >= Math.cos(angle * Math.PI / 360), damage, element);
+    }
+    this._flash(color, origin.clone().add(new THREE.Vector3(0, 1, 0)).addScaledVector(dir, 1.2));
+    if (!visual) this.onEvent({ type: 'attack', element: opts.element || null, name: opts.element ? null : na.name, hits, origin: origin.toArray(), direction: dir.toArray() });
+    return true;
+  }
+
+  /** The character's exclusive skill (專屬技能). Returns false while on cooldown. */
+  skill(opts = {}) {
+    const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now(), cfg = p?.config;
+    if (!p || !p.hp || !cfg?.skill) return false;
+    const cd = cfg.skill.cooldown ?? 6000, net = this.authority === 'server';
+    if (!visual && now - this.lastSkill < cd) { this.onEvent({ type: 'skill', ready: false, remaining: cd - (now - this.lastSkill), name: cfg.skill.name }); return false; }
+    if (!visual) this.lastSkill = now;
+    p.hero?.play(STATES.SKILL);
+    const origin = p.mesh.position.clone(), dir = opts.dir ? new THREE.Vector3(opts.dir[0], 0, opts.dir[2]).normalize() : this.facing.clone(), color = new THREE.Color(cfg.color);
+    if (opts.dir && p.controller) p.controller.setYaw(Math.atan2(dir.x, dir.z));
+    const hitsOf = (...a) => visual ? [] : this._hitEnemies(p, ...a);
+    const dmg = cfg.combat.damage, ctl = cfg.combat.controlPower, el = cfg.element;
+    let hits = [], note = '';
+    const ring = (r, y, dur, op = .7, at = origin) => { const m = new THREE.Mesh(new THREE.RingGeometry(r * .82, r, 48), this._glowMat(color, op)); m.rotation.x = -Math.PI / 2; m.position.copy(at); m.position.y = y; return this._fx(m, dur, { op, grow: .35 }); };
+    const disc = (r, dur, op = .35, at = origin) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), this._glowMat(color, op)); m.rotation.x = -Math.PI / 2; m.position.copy(at); m.position.y = .08; return this._fx(m, dur, { op, grow: .1 }); };
+    switch (cfg.skill.id) {
+      case 'spirit_slash': { // 靈光斬 — line AoE
+        const len = cfg.combat.range + 3, w = 1.3;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(len, w), this._glowMat(color, .65));
+        m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
+        m.position.copy(origin).addScaledVector(dir, len / 2); m.position.y = .12; this._fx(m, 450, { op: .65, grow: .05 });
+        hits = hitsOf(origin, (e, d) => { const a = d.dot(dir), perp = Math.abs(d.x * dir.z - d.z * dir.x); return a > 0 && a < len && perp < w / 2 + .35; }, Math.round(dmg * 1.6), el);
+        break;
+      }
+      case 'ice_wall': { // 冰壁守護 — shield & damage reduction
+        const dur = 3000 + ctl * 3000;
+        p.shieldUntil = now + dur; p.shieldFactor = .5;
+        if (net && !visual) this.onEvent({ type: 'netEffect', kind: 'shield', value: .5, ms: dur });
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(1.1, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#9fdcff', emissive: '#3fa9ff', emissiveIntensity: .6, transparent: true, opacity: .28, depthWrite: false, side: THREE.DoubleSide }));
+        this._fx(dome, dur, { op: .28, grow: 0, follow: p });
+        ring(1.15, .08, dur, .5);
+        note = `減傷 50% · ${(dur / 1000).toFixed(1)} 秒`;
+        break;
+      }
+      case 'thunder_arrow': { // 落雷箭 — arrow then delayed lightning strike
+        const at = origin.clone().addScaledVector(dir, cfg.combat.range); at.y = 0;
+        const beam = new THREE.Mesh(new THREE.PlaneGeometry(cfg.combat.range, .25), this._glowMat(color, .8));
+        beam.rotation.order = 'YXZ'; beam.rotation.x = -Math.PI / 2; beam.rotation.y = -Math.atan2(dir.z, dir.x);
+        beam.position.copy(origin).addScaledVector(dir, cfg.combat.range / 2); beam.position.y = .9; this._fx(beam, 200, { op: .8 });
+        ring(1.8, .1, 400, .6, at);
+        this.timers.push({ at: now + 350, fn: () => {
+          const bolt = new THREE.Mesh(new THREE.CylinderGeometry(.12, .3, 9, 8, 1, true), this._glowMat('#e6c8ff', .9));
+          bolt.position.copy(at); bolt.position.y = 4.5; this._fx(bolt, 260, { op: .9, grow: .3 });
+          disc(1.8, 500, .5, at); this._flash(color, at.clone().setY(2), 30, 300);
+          const h = hitsOf(at, (e, d, dist) => dist < 1.8, Math.round(dmg * 1.5), el);
+          if (h.length) this.onEvent({ type: 'skill', name: cfg.skill.name, hits: h, note: '雷擊命中' });
+        } });
+        break;
+      }
+      case 'blaze_smash': { // 爆炎重擊 — close-range explosion
+        const r = 2.6;
+        this.timers.push({ at: now + 420, fn: () => {
+          disc(r, 450, .6); ring(r, .12, 500, .8); this._flash(color, origin.clone().setY(1), 35, 350);
+          const h = hitsOf(origin, (e, d, dist) => dist < r, Math.round(dmg * 1.8), el);
+          if (!visual) this.onEvent({ type: 'skill', name: cfg.skill.name, hits: h });
+        } });
+        break;
+      }
+      case 'life_bloom': { // 生命綻放 — heal + slow enemies around
+        const heal = Math.round(18 + ctl * 12), r = 3.5;
+        disc(r, 1200, .3); ring(r, .1, 1200, .6);
+        const slowMs = 1500 + ctl * 2500, slowedIds = [];
+        if (!visual) for (const e of this.players.values()) if (e !== p && e.hp && e.mesh.position.distanceTo(origin) < r) { e.slowUntil = now + slowMs; slowedIds.push(e.id); }
+        const slowed = slowedIds.length;
+        if (net) { if (!visual) { this.onEvent({ type: 'netEffect', kind: 'heal', value: heal }); if (slowed) this.onEvent({ type: 'netEffect', kind: 'slow', targets: slowedIds, value: .55, ms: slowMs }); } }
+        else this.setHP(p, p.hp + heal);
+        note = `回復 ${heal} HP · 減速 ${slowed} 名敵人`;
+        break;
+      }
+      case 'void_seal': { // 虛空封印 — remove one unused enemy item
+        const sig = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.5, 4), this._glowMat('#d9d2ff', .8));
+        sig.rotation.x = -Math.PI / 2; sig.rotation.z = Math.PI / 4; sig.position.copy(origin); sig.position.y = .1; this._fx(sig, 900, { op: .8, grow: .4 });
+        ring(1.7, .12, 900, .5);
+        const target = [...this.players.values()].filter(e => e !== p && e.hp).sort((a, b) => a.mesh.position.distanceTo(origin) - b.mesh.position.distanceTo(origin))[0];
+        const items = target?.items;
+        if (visual) break;
+        if (net) { note = target ? `對 ${target.name || target.id} 施放封印` : '附近沒有敵人'; if (target) this.onEvent({ type: 'netEffect', kind: 'seal', target: target.id }); }
+        else if (items?.length) { const removed = items.splice(Math.floor(Math.random() * items.length), 1)[0]; note = `封印了 ${target.id} 的道具：${removed?.name || removed}`; }
+        else note = '附近敵人沒有可封印的道具（道具系統尚未實作）';
+        this.onEvent({ type: 'seal', target: target?.id || null });
+        break;
       }
     }
-    this.onEvent({ type: 'attack', element, hits, origin: origin.toArray(), direction: dir.toArray() });
+    this._flash(color, origin.clone().setY(1.2), 18, 300);
+    if (visual) return true;
+    this.onEvent({ type: 'skill', ready: true, name: cfg.skill.name, id: cfg.skill.id, hits, note, cooldown: cd });
     return true;
+  }
+  /** 0 → ready, otherwise remaining cooldown fraction (for UI). */
+  skillCooldown() {
+    const cfg = this.localConfig; if (!cfg?.skill) return 0;
+    return Math.max(0, 1 - (performance.now() - this.lastSkill) / cfg.skill.cooldown);
   }
 
   /* ---------------------------------------------------------------- per-frame systems */
@@ -401,17 +607,25 @@ export class MazeEngine {
   update(now) {
     const dt = Math.max(0, Math.min(.05, (now - this.last) / 1000)); this.last = now;
     const p = this.players.get(this.localId);
-    for (const pl of this.players.values()) if (pl.hero && pl !== p) { pl.controller.update(dt, IDLE_INPUT, this.camera); pl.hero.update(dt, pl.controller); this._groundDecals(pl); }
+    for (const pl of this.players.values()) {
+      if (!pl.hero || pl === p) continue;
+      if (pl.net) { pl.net.motion.step(dt, pl); pl.hero.update(dt, pl.net.motion); }
+      else { pl.controller.update(dt, IDLE_INPUT, this.camera); pl.hero.update(dt, pl.controller); }
+      this._groundDecals(pl);
+    }
     if (p?.hero) {
       const c = p.controller, im = this.inputs, inp = this._input;
+      if (this.statuses.length) this.statuses = this.statuses.filter(s => now < s.until);
+      c.speedMul = this.statuses.reduce((k, s) => s.kind === 'slow' || s.kind === 'speedBoost' ? k * s.value : k, 1);
       inp.axis = im.axis; inp.run = im.run; inp.jump = im.consumeJump();
       c.update(dt, inp, this.camera);
       p.hero.update(dt, c);
       this._groundDecals(p);
       if (c.events.includes('outOfWorld')) this.teleport(p.id, p.spawn);
       if (c.inputStrength > .05) this.facing.copy(c.facing);
-      const pos = p.mesh.position, ground = c.grounded ? pos.y : c.collider.groundAt(pos.x, pos.z);
-      this.cameraCtl.update(dt, this._camGoal.set(pos.x, ground, pos.z), c.velocity);
+      const spec = !p.hp && this.spectateId ? this.players.get(this.spectateId) : null;
+      const pos = spec ? spec.mesh.position : p.mesh.position, ground = spec ? pos.y : c.grounded ? pos.y : c.collider.groundAt(pos.x, pos.z);
+      this.cameraCtl.update(dt, this._camGoal.set(pos.x, ground, pos.z), spec ? undefined : c.velocity);
       this._placeCamera();
       if (p.hp) this._worldTriggers(dt, now, p);
     } else if (p && p.hp) {
@@ -436,9 +650,12 @@ export class MazeEngine {
     }
     this._updateLights(dt);
     this._updateAnims(dt, now);
+    if (this.timers.length) this.timers = this.timers.filter(t => { if (now >= t.at) { t.fn(); return false; } return true; });
     for (const e of this.effects) {
       const k = Math.max(0, (e.end - now) / e.dur);
-      if (e.light) e.mesh.intensity = e.light * k; else { e.mesh.material.opacity = k * e.op; e.mesh.scale.setScalar(1 + (1 - k) * .15); }
+      if (e.follow) e.mesh.position.set(e.follow.mesh.position.x, e.follow.mesh.position.y, e.follow.mesh.position.z);
+      if (e.light) e.mesh.intensity = e.light * k;
+      else { e.mesh.material.opacity = (e.follow ? Math.min(1, k * 6) : k) * e.op; if (e.grow) e.mesh.scale.setScalar(1 + (1 - k) * e.grow); }
     }
     this.effects = this.effects.filter(e => { if (now >= e.end) { e.mesh.removeFromParent(); e.mesh.geometry?.dispose(); e.mesh.material?.dispose?.(); e.mesh.dispose?.(); return false; } return true; });
     for (const pl of this.players.values()) {

@@ -53,11 +53,28 @@ python serve.py 8000
 - 未附 GLB 模型；`params.model` 指定的檔案不存在時使用程序化模型
 - 三區融合地圖建置約 1–2 秒；高畫質約 430 draw calls
 
-## 可操控角色（Wind Hero）
+## 多人對戰流程（本機測試版）
+- 開啟後先出現主選單：建立房間、加入房間（同一台電腦另開分頁輸入房號）、單人測試（自動 2 個 Bot）、自由練習。
+- 流程：大廳 → 上傳場景照片 → 選角色 → 拍初始道具（≤3）→ 倒數 → 5 分鐘對戰 → 結算。操作：J 普攻、E 技能、Q/R/F 道具。
+- 目前連的是假伺服器 `net/LocalServer.js`；規劃、訊息合約與暫定規則見 `docs/GAME_PLAN.md`。
+
+## 六大角色與選角畫面
+- 開場會出現「選擇角色」畫面；遊戲中按 **C**、右上角色標籤或「選擇角色」按鈕可隨時更換（保留目前位置，HP 回滿），選擇會記在 localStorage（`ga-hero`）
+- 選角畫面：6 張角色卡（縮圖即時算繪）、可拖曳旋轉的 3D 預覽、普攻 / 技能示範、武器 / 普攻 / 技能 / 優缺點、五項能力條 + 五角雷達圖（其他角色以淡線疊圖比較）；← → 或 1–6 切換、Enter 確認、Esc 關閉
+- 操作：WASD / 方向鍵 移動、Shift 奔跑、Space 跳躍、**J 普攻**、**E 專屬技能**（按鈕上有冷卻遮罩）、1–3 五行攻擊、滾輪縮放
+- 角色資料：`characters/config/characterConfig.js` 的 `ROSTER`（依《六大角色設定總覽 V1.0》）；五項能力 0–100 由 `deriveGameplay()` 換算成實際數值：
+  - 移速 = 2.4 + 速度 × 0.026 m/s（奔跑 × 1.65）
+  - 普攻傷害 = 攻擊 × 0.3；承受傷害 = 1 − 防禦 / 200
+  - 攻擊距離 = 1.6 + 射程 × 0.045 m；控制強度 = 控制 / 100（影響護盾時間、回復量、減速時間）
+- 專屬技能（`maze-engine.js` 的 `skill()`）：靈光斬（直線範圍）、冰壁守護（護盾減傷 50%）、落雷箭（落點延遲雷擊）、爆炎重擊（近身爆炸）、生命綻放（回復 + 範圍減速）、虛空封印（移除最近敵人 `items` 中的一個道具；道具系統尚未實作，目前只顯示提示）
+- 模型：`characters/heroes/ChibiHero.js` 依各角色的 `look`（兜帽、髮型、面具、披風、配色…）程式化生成；武器在 `characters/weapons/`（靈刃長杖、寒晶巨盾、雷鳴長弓、熾焰拳套、森息法杖、虛印魔書），由 `weapon.type` 指定
+- 新增角色：在 `ROSTER` 加一筆（id、stats、weapon、skill、look），必要時在 `characters/weapons/index.js` 註冊新武器、在 `GRIPS` 加持握動作、在 `skill()` 加技能效果
+
+## 角色系統架構
 - 操作：WASD / 方向鍵 移動、Shift 奔跑、Space 跳躍、1–3 攻擊、滑鼠滾輪縮放；手機用搖桿 + 「跳」按鈕
 - Three.js 已改為本地版本 `vendor/three`（0.180.0），不再依賴 CDN；請用 `python serve.py 8000` 啟動
 - `characters/config/characterConfig.js`：角色數值（速度、跳躍、碰撞半徑、攻擊、動畫名稱、GLB 路徑）
 - `characters/core/`：`BaseCharacter`、`CharacterController`、`CharacterAnimator`（狀態機 + 交叉淡入）、`CharacterCollider`（沿用地圖碰撞 + 地形高度 + 擴充 Collider）
-- `characters/heroes/WindHero.js`：程式化 Q 版角色模型與動作；`characters/weapons/WindGlaive.js`：可替換武器
+- `characters/heroes/ChibiHero.js`：程式化 Q 版角色模型與動作；`characters/weapons/`：可替換武器
 - `systems/InputManager.js`、`systems/CameraController.js`：輸入與跟隨攝影機
 - 換成 GLB：在設定檔填入 `model.glb`（需含 Idle/Walk/Run/Jump… 動畫與 `hand_R` 骨骼）；載入失敗會自動保留程式化模型

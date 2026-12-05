@@ -21,21 +21,28 @@
         <small>GLITCH ARENA / ENGINE v3 · NEON DIORAMA</small>
         <strong id="zone">霓虹夜市</strong>
       </div>
-      <div id="hp">HP 100</div>
+      <div class="hud-right">
+        <button id="heroBtn" class="hero-chip" title="更換角色 (C)"><i></i><span id="heroName">角色</span></button>
+        <div id="hp">HP 100</div>
+      </div>
     </header>
 
     <section id="game"><div id="notice">載入 Three.js…</div></section>
 
     <section class="controls">
       <div>
-        <small>五行技能</small>
+        <small>戰鬥 · 五行</small>
+        <div class="skills combat">
+          <button id="atk" class="atk" title="普攻 (J)">⚔<br><span id="atkName">普攻</span></button>
+          <button id="skill" class="skill" title="專屬技能 (E)">✦<br><span id="skillName">技能</span></button>
+        </div>
         <div class="skills">
           <button data-element="fire">🔥<br>火</button>
           <button data-element="water">💧<br>水</button>
           <button data-element="wood">🌿<br>木</button>
           <button id="jump" class="jump" title="跳躍 (Space)">⤒<br>跳</button>
         </div>
-        <small id="status">WASD / 方向鍵 移動 · Shift 奔跑 · Space 跳躍 · 1–3 攻擊</small>
+        <small id="status">WASD / 方向鍵 移動 · Shift 奔跑 · Space 跳躍 · J 普攻 · E 技能</small>
       </div>
       <div id="joystick" aria-label="移動搖桿"><span>＋</span><div id="knob"></div></div>
     </section>
@@ -50,6 +57,7 @@
       <button id="reload">生成地圖</button>
       <label class="upload">匯入 JSON<input id="json" type="file" accept=".json,application/json"></label>
       <label class="upload">拍照預覽<input id="photo" type="file" accept="image/*" capture="environment"></label>
+      <button id="pick">選擇角色</button>
       <button id="reset">回出生點</button>
       <button id="quality" title="切換畫質">⚙ <span id="qualityLabel">畫質</span></button>
     </section>

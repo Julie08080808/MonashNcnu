@@ -2,7 +2,8 @@
 // plus a few swirling wind ribbons and a small particle cloud. Independent object: attach to any socket.
 // Local frame: shaft along +Y, grip (where the hand holds it) at the origin.
 import * as THREE from 'three';
-import { lathe, band, crystal, strand, part, canvasTexture, mergeStatic, V3 } from '../core/ProceduralParts.js';
+import { lathe, band, crystal, strand, part, mergeStatic, V3 } from '../core/ProceduralParts.js';
+import { sparkMaterial, SparkCloud, mountAt } from './common.js';
 
 let shared;
 function getShared() {
@@ -15,11 +16,7 @@ function getShared() {
     blade: mark(new THREE.MeshStandardMaterial({ name: 'gl_blade', color: '#7ff7e4', emissive: '#28e0c2', emissiveIntensity: 1.25, roughness: .2, transparent: true, opacity: .72, side: THREE.DoubleSide, depthWrite: false })),
     core: mark(new THREE.MeshBasicMaterial({ name: 'gl_core', color: new THREE.Color('#bffff4').multiplyScalar(1.6), transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
     ribbon: mark(new THREE.MeshBasicMaterial({ name: 'gl_ribbon', color: new THREE.Color('#3ff2d2').multiplyScalar(1.3), transparent: true, opacity: .32, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
-    spark: mark(new THREE.PointsMaterial({
-      name: 'gl_spark', size: 5, sizeAttenuation: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      color: new THREE.Color('#8ffff0').multiplyScalar(1.5),
-      map: canvasTexture(32, 32, (c, w) => { const g = c.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); g.addColorStop(0, '#fff'); g.addColorStop(.4, '#ffffff88'); g.addColorStop(1, '#fff0'); c.fillStyle = g; c.fillRect(0, 0, w, w); }),
-    })),
+    spark: sparkMaterial('#8ffff0'),
   };
 
   const blade = new THREE.Shape();
@@ -69,14 +66,11 @@ export class WindGlaive {
     this.ribbons = new THREE.Group(); this.mesh.add(this.ribbons);
     const ra = new THREE.Mesh(S.geo.ribbonA, S.mats.ribbon), rb = new THREE.Mesh(S.geo.ribbonB, S.mats.ribbon);
     ra.userData.noShadow = rb.userData.noShadow = true; this.ribbons.add(ra, rb);
-    // particles (one draw call, positions updated in place — no per-frame allocation)
-    this.n = particles;
-    const pos = new Float32Array(particles * 3);
-    this.seed = Float32Array.from({ length: particles * 3 }, () => Math.random());
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(.1, 1.1, 0), 1);
-    this.points = new THREE.Points(g, S.mats.spark); this.points.frustumCulled = false;
-    this.mesh.add(this.points);
+    this.sparks = new SparkCloud(S.mats.spark, particles, (i, t, sd, out) => {
+      const life = (t * (.35 + sd[0] * .4) + sd[1]) % 1, a = sd[2] * 6.283 + t * (1.8 + sd[0] * 1.5), r = .12 + life * .32 + (this.intensity - 1) * .2;
+      out.set(.12 + Math.cos(a) * r, .78 + life * .95, Math.sin(a) * r);
+    });
+    this.mesh.add(this.sparks.points);
     this.t = Math.random() * 10; this.intensity = 1;
   }
   /** Bright pulse during attacks/skills. */
@@ -87,18 +81,10 @@ export class WindGlaive {
     const speedBoost = ctx ? Math.min(1.5, ctx.speedRatio || 0) : 0;
     this.ribbons.rotation.y += dt * (2.2 + speedBoost * 2 + (this.intensity - 1) * 6);
     this.ribbons.scale.setScalar(.95 + Math.sin(this.t * 3) * .05 + (this.intensity - 1) * .25);
-    const p = this.points.geometry.attributes.position, s = this.seed;
-    for (let i = 0; i < this.n; i++) {
-      const life = (this.t * (.35 + s[i * 3] * .4) + s[i * 3 + 1]) % 1;
-      const a = s[i * 3 + 2] * 6.283 + this.t * (1.8 + s[i * 3] * 1.5);
-      const r = .12 + life * .32 + (this.intensity - 1) * .2;
-      p.setXYZ(i, .12 + Math.cos(a) * r, .78 + life * .95, Math.sin(a) * r);
-    }
-    p.needsUpdate = true;
-    this.points.material.opacity = .9;
+    this.sparks.update(this.t);
   }
-  dispose() { this.object.removeFromParent(); this.points.geometry.dispose(); }
+  /** Held in the right fist: shaft rises beside the body, blade over the right shoulder. */
+  mount(sk) { mountAt(this.object, sk.handR, [0, -.08, 0], [Math.PI / 2 - .55, 0, .5]); }
+  dispose() { this.object.removeFromParent(); this.sparks.dispose(); }
 }
 
-export const WEAPONS = { windGlaive: WindGlaive };
-export function createWeapon(type, opts) { const W = WEAPONS[type]; return W ? new W(opts) : null; }

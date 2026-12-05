@@ -26,7 +26,7 @@ export class BaseCharacter {
     this.model = new THREE.Group(); this.model.name = `${config.id}:model`;
     this.visual = new THREE.Group(); this.visual.scale.setScalar(config.model.scale ?? 1);
     this.root.add(this.model); this.model.add(this.visual);
-    this.hp = config.stats.hp; this.maxHp = config.stats.hp; this.alive = true;
+    this.hp = config.hp ?? 100; this.maxHp = this.hp; this.alive = true;
     this.element = config.element;
     this.weapon = null; this.animator = null; this.active = null; // active = installed model bundle
   }
@@ -54,7 +54,11 @@ export class BaseCharacter {
     if (this.animator && bundle.additive) this.animator.ctx.additive = bundle.additive;
     // (re)attach the weapon to the new hand socket — the weapon object survives model swaps
     if (!this.weapon) this.weapon = this.createWeapon();
-    if (this.weapon && bundle.sockets?.handR) bundle.sockets.handR.add(this.weapon.object);
+    if (this.weapon) {
+      const sk = bundle.sockets || {};
+      if (this.weapon.mount) this.weapon.mount(sk);
+      else if (sk.handR) sk.handR.add(this.weapon.object);
+    }
   }
 
   async loadGLB(url) {
@@ -73,7 +77,7 @@ export class BaseCharacter {
       if (!gltf.animations.length) throw Error('GLB has no animation clips');
       const driver = new ClipDriver(scene, gltf.animations, this.config.animations, this.config.crossfade);
       this._install({ object: holder, driver, sockets: { handR: hand }, dispose: () => { driver.dispose(); disposeTree(holder); } }, 'glb');
-      if (!hand && this.weapon) this.weapon.object.removeFromParent();
+      if (!hand && this.weapon) this.weapon.unmount?.() ?? this.weapon.object.removeFromParent();
       this.onEvent({ type: 'characterLoad', phase: 'ready', progress: 1, url });
       return true;
     } catch (err) {

@@ -30,7 +30,7 @@ export class InputManager {
     if (TYPING.has(e.target?.tagName)) return;
     const k = e.key === ' ' ? 'space' : e.key.toLowerCase();
     const handled = k in MOVE || k === 'shift' || k === 'space';
-    if (!handled) return;
+    if (!handled || (down && !this.enabled)) return; // menus own the keyboard while input is disabled
     e.preventDefault(); // also stops Space from "clicking" a focused button
     if (down) {
       if (k === 'space' && !e.repeat && this.enabled) this._jumpQueued = true;
@@ -47,6 +47,7 @@ export class InputManager {
     y = Math.max(-1, Math.min(1, y + this.analog.y));
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; } // diagonal keys never move faster
+    if (!this.enabled) x = y = 0;          // e.g. while a menu overlay is open
     this.axis.x = x; this.axis.y = y;
   }
 
@@ -56,6 +57,8 @@ export class InputManager {
     this.analog.y = Math.max(-1, Math.min(1, Number(y) || 0));
     this._recompute();
   }
+  /** Pause / resume gameplay input (menus); keys held meanwhile are forgotten. */
+  setEnabled(v) { this.enabled = !!v; this.clear(); }
   /** Programmatic jump (touch button, network replay…). */
   pressJump() { if (this.enabled) this._jumpQueued = true; }
   consumeJump() { const j = this._jumpQueued; this._jumpQueued = false; return j; }

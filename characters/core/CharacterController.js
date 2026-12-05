@@ -28,6 +28,7 @@ export class CharacterController {
     this.landImpact = 0;                   // vertical speed at last landing (for squash)
     this.events = [];                      // 'jump' | 'land' this frame
     this.enabled = true;
+    this.speedMul = 1;                     // status effects (slow / speed boost)
   }
 
   get position() { return this.character.root.position; }
@@ -60,7 +61,7 @@ export class CharacterController {
     if (this.character.animator?.locksMovement) strength *= .25;
     this.inputStrength = strength;
     this.running = alive && input.run && strength > .1;
-    const speed = (this.running ? m.runSpeed : m.walkSpeed) * strength;
+    const speed = (this.running ? m.runSpeed : m.walkSpeed) * strength * this.speedMul;
     const tx = _wish.x * speed, tz = _wish.z * speed;
 
     // ---- acceleration toward target (per-axis "approach" keeps it frame-rate independent)
