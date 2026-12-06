@@ -63,7 +63,7 @@ export class RoomUI {
     if (r.phase === 'match') return this.hideOverlay();
     if (r.phase === 'heroSelect' && !s.picked) return this.hideOverlay(); // CharacterSelect is open
     const me = s.mePlayer, players = r.players;
-    const head = `<div class="ro-head"><div><small>房號 <b class="code">${esc(this.embedded?.code ?? r.roomId)}</b> · ${players.length} 人</small><h2>${PHASE_LABELS[r.phase]}</h2></div>${r.deadline ? `<span class="ro-timer" data-deadline="${r.deadline}">${fmt(r.deadline - Date.now())}</span>` : ''}</div>`;
+    const head = `<div class="ro-head"><div><small>房號 <b class="code">${esc(this.embedded?.code ?? r.roomId)}</b> · ${players.length} 人</small><h2>${PHASE_LABELS[r.phase]}</h2></div>${r.deadline && r.phase !== 'countdown' ? `<span class="ro-timer" data-deadline="${r.deadline}">${fmt(r.deadline - Date.now())}</span>` : ''}</div>`;
     const list = (fn) => `<ul class="ro-players">${players.map(p => `<li class="${p.id === s.me ? 'me' : ''}"><span>${esc(p.name)}${p.bot ? ' <em>BOT</em>' : ''}${p.id === r.hostId ? ' <em class="host">房主</em>' : ''}</span>${fn(p)}</li>`).join('')}</ul>`;
     let body = '';
     switch (r.phase) {
