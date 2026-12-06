@@ -58,13 +58,25 @@ export class ShopSystem {
   _openWheel(sh) {
     const k = SHOP_KINDS[sh.kind], n = k.slices.length;
     const el = document.createElement('div'); el.style.cssText = 'position:absolute;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);font-family:system-ui';
-    el.innerHTML = `<div style="position:relative;width:min(92vw,360px);max-height:96%;padding:14px;border-radius:18px;background:#2a1c0a;border:2px solid #ffd166;color:#fff;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px">
-      <b style="font-size:18px">${k.icon} ${k.name}</b><div style="font-size:13px;opacity:.8">轉輪盤決定今天吃什麼！</div>
-      <div style="position:relative;width:min(60vh,70vw,280px);aspect-ratio:1"><canvas width="560" height="560" style="width:100%;height:100%"></canvas>
-        <div style="position:absolute;left:50%;top:-6px;transform:translateX(-50%);width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-top:22px solid #fff;filter:drop-shadow(0 2px 2px #000)"></div></div>
-      <div class="shop-msg" style="min-height:38px;font-size:15px"></div>
-      <div style="display:flex;gap:10px"><button class="shop-spin" type="button" style="padding:10px 26px;border-radius:12px;border:0;background:#ffd166;color:#2a1c0a;font:700 16px system-ui">轉！</button>
-      <button class="shop-close" type="button" style="padding:10px 18px;border-radius:12px;border:1px solid #888;background:transparent;color:#fff;font:600 15px system-ui">離開</button></div></div>`;
+    el.innerHTML = `<style>
+      .shop-card{position:relative;box-sizing:border-box;width:min(92vw,360px);max-height:96%;padding:12px;border-radius:18px;background:#2a1c0a;border:2px solid #ffd166;color:#fff;text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+      .shop-wheel{position:relative;width:min(56vw,60vh,280px);aspect-ratio:1;flex:none}
+      .shop-wheel canvas{width:100%;height:100%;display:block}
+      .shop-side{display:flex;flex-direction:column;align-items:center;gap:6px}
+      @media (orientation:landscape),(max-height:520px){
+        .shop-card{width:auto;max-width:96vw;flex-direction:row;gap:14px;padding:8px 14px}
+        .shop-wheel{width:min(78vh,44vw,300px)}
+        .shop-side{width:min(36vw,230px)}
+      }</style>
+    <div class="shop-card">
+      <div class="shop-wheel"><canvas width="560" height="560"></canvas>
+        <div style="position:absolute;left:50%;top:-6px;transform:translateX(-50%);width:0;height:0;border-left:10px solid transparent;border-right:10px solid transparent;border-top:20px solid #fff;filter:drop-shadow(0 2px 2px #000)"></div></div>
+      <div class="shop-side">
+        <b style="font-size:17px">${k.icon} ${k.name}</b><div style="font-size:12px;opacity:.8">轉輪盤決定今天吃什麼！</div>
+        <div class="shop-msg" style="min-height:44px;font-size:14px;line-height:1.35"></div>
+        <div style="display:flex;gap:8px"><button class="shop-spin" type="button" style="padding:9px 22px;border-radius:12px;border:0;background:#ffd166;color:#2a1c0a;font:700 16px system-ui">轉！</button>
+        <button class="shop-close" type="button" style="padding:9px 14px;border-radius:12px;border:1px solid #888;background:transparent;color:#fff;font:600 14px system-ui">離開</button></div>
+      </div></div>`;
     this.container.appendChild(el);
     const cv = el.querySelector('canvas'), msg = el.querySelector('.shop-msg'), spinBtn = el.querySelector('.shop-spin'), closeBtn = el.querySelector('.shop-close');
     this.open = { sh, el, cv, msg, spinBtn, closeBtn, n, rot: 0, spinning: false };
