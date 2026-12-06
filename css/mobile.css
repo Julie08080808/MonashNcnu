@@ -25,7 +25,7 @@
 
   /* 其他浮在畫面上的小東西，避免和按鈕疊在一起 */
   .prop-box { right: 18px !important; bottom: clamp(190px, 46vh, 260px) !important; }
-  .ping-box { top: 8px !important; bottom: auto !important; right: 8px !important; }
+  .ping-box { top: 50px !important; bottom: auto !important; right: 10px !important; }
 }
 
 /* 手機直拿：蓋住畫面，請使用者橫過來 */

@@ -179,7 +179,7 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     // 延遲小工具：右下角顯示到房主的來回時間（ms），綠＜80、黃＜200、紅≥200
     const pingBox = document.createElement("div");
     pingBox.className = "ping-box";
-    pingBox.style.cssText = "position:absolute;right:8px;bottom:8px;z-index:50;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,.55);font:12px monospace;color:#fff;pointer-events:none";
+    pingBox.style.cssText = "position:absolute;right:10px;top:50px;z-index:50;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,.55);font:12px monospace;color:#fff;pointer-events:none";
     container.appendChild(pingBox);
     let frames = 0; engine.frameHooks.push(() => { frames++; });  // 數每秒畫了幾幀（FPS）
     match.pingBox = pingBox;
@@ -236,6 +236,11 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     const { CarSystem } = await import("../systems/CarSystem.js");
     if (signal.aborted) return;
     match.cars = new CarSystem({ engine, session, container, signal });
+    const { ShopSystem } = await import("../systems/ShopSystem.js");
+    const { BackroomsSystem } = await import("../systems/BackroomsSystem.js");
+    if (signal.aborted) return;
+    match.shops = new ShopSystem({ engine, session, container, signal });
+    match.backrooms = new BackroomsSystem({ engine, session, container, signal });
     const { KeyTutorial } = await import("../ui/KeyTutorial.js");
     const tutorial = new KeyTutorial(container); let tutorialShown = false;
     signal.addEventListener("abort", () => tutorial.dispose(), { once: true });
