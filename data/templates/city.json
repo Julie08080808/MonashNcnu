@@ -16,7 +16,6 @@
     { "type": "street_lamp", "quantity": 12 },
     { "type": "traffic_light", "quantity": 4 },
     { "type": "scooter", "quantity": 14 },
-    { "type": "van", "quantity": 3 },
     { "type": "utility_pole", "quantity": 6 },
     { "type": "vending_machine", "quantity": 3 },
     { "type": "trash_bin", "quantity": 3 },

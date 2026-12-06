@@ -811,3 +811,6 @@ joinRoomButton.addEventListener("click", async () => {
 });
 
 testConnection();
+
+// 顯示目前載入的版本（確認手機／電腦有沒有拿到最新版；3 區地圖＋開車＝v3）
+fetch('./version.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(v => { const el = document.getElementById('build-ver'); if (el && v) el.textContent = `版本 ${v.ver} · ${new Date(v.at).toLocaleString('zh-TW', { hour12: false })}`; }).catch(() => {});

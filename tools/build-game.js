@@ -24,4 +24,6 @@ for (const rel of COPY) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.cpSync(from, to, { recursive: true, filter: src => { if (fs.statSync(src).isFile()) { files++; bytes += fs.statSync(src).size; } return true; } });
 }
+let ver = 'dev'; try { ver = require('child_process').execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim(); } catch {}
+fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ ver, at: new Date().toISOString() }));
 console.log(`完成：dist-game/（${files} 個檔案，${(bytes / 1e6).toFixed(1)} MB）`);

@@ -124,6 +124,7 @@ export class LocalServer {
       // 地圖＝3 個地方接在一起（夜市、城市、公園）；房間挑到的那張排在最前面（出生區），其餘依序接在後面
       const order = ['night_market', 'city', 'park'], first = Math.max(0, order.indexOf(this.template));
       this._regionSpecs = [0, 1, 2].map(i => structuredClone(DEFAULT_TEMPLATES[order[(first + i) % 3]]));
+      for (const sp of this._regionSpecs) sp.objects = (sp.objects || []).filter(o => o.type !== 'van');   // 地圖上不放不能動的貨車：車子全部是可以開的（數量＝人數−1）
       this.seed = Number.isFinite(this.fixedSeed) ? this.fixedSeed : Math.floor(Math.random() * 1e9);
       this.specs = this._regionSpecs || mergeSceneSpecs(ps.map(p => p.scene), 3);
       this._all('scene', { specs: this.specs, seed: this.seed });
