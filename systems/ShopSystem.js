@@ -1,5 +1,5 @@
 // 路邊店家：走到店門口按 R（或螢幕上的鈕）進店 → 輪盤決定吃到什麼（結果由伺服器抽、動畫播完才生效）。
-// 洗衣店是通往後室的門（見 systems/BackroomsSystem.js）。規則在 net/LocalServer.js，資料在 game/shops.js。
+// 規則在 net/LocalServer.js，資料在 game/shops.js。
 import * as THREE from 'three';
 import { SHOP_KINDS, SHOP_RANGE } from '../game/shops.js';
 
@@ -42,16 +42,16 @@ export class ShopSystem {
   }
   update() {
     const s = this.session, p = this._mine(), E = this.E;
-    const canUse = this.on && s.phase === 'match' && s.alive && !E.driving && !E.inBackrooms && !this.open;
-    for (const [id, sp] of this.signs) { const sh = this.shops.find(x => x.id === id); sp.visible = !!p && !E.inBackrooms && Math.hypot(sh.door[0] - p.x, sh.door[1] - p.z) < 26; }
+    const canUse = this.on && s.phase === 'match' && s.alive && !E.driving && !this.open;
+    for (const [id, sp] of this.signs) { const sh = this.shops.find(x => x.id === id); sp.visible = !!p && Math.hypot(sh.door[0] - p.x, sh.door[1] - p.z) < 26; }
     const near = canUse ? this._nearest() : null;
     this.btn.style.display = near ? 'block' : 'none';
-    if (near) this.btn.textContent = near.kind === 'backrooms' ? '開門進去 ［R］' : `${SHOP_KINDS[near.kind].icon} 進入${SHOP_KINDS[near.kind].name} ［R］`;
+    if (near) this.btn.textContent = `${SHOP_KINDS[near.kind].icon} 進入${SHOP_KINDS[near.kind].name} ［R］`;
   }
   interact() {
-    const s = this.session; if (!this.on || s.phase !== 'match' || !s.alive || this.E.driving || this.E.inBackrooms || this.open) return;
+    const s = this.session; if (!this.on || s.phase !== 'match' || !s.alive || this.E.driving || this.open) return;
     const sh = this._nearest(); if (!sh) return;
-    if (sh.kind === 'backrooms') s.send('backEnter', { id: sh.id }); else this._openWheel(sh);
+    this._openWheel(sh);
   }
 
   /* ---------------------------------------------------------------- 輪盤畫面 */

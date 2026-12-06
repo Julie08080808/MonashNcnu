@@ -1,4 +1,4 @@
-// 路邊店家：走到店門口按 R，輪盤決定吃到什麼；有一間「洗衣店」其實是通往後室的門。不使用 three.js（伺服器也引用）。
+// 路邊店家：走到店門口按 R，輪盤決定吃到什麼。不使用 three.js（伺服器也引用）。
 // fx：heal＝回血比例、speed＝[倍率, 毫秒]、dmg＝[攻擊倍率, 毫秒]、shield＝護盾血量比例；沒有 fx＝空手而回
 export const SHOP_KINDS = {
   noodle: { name: '牛肉麵店', icon: '🍜', slices: [
@@ -33,7 +33,6 @@ export const SHOP_KINDS = {
     { name: '愛玉冰', text: '加速 +30%（8 秒）', fx: { speed: [1.3, 8000] } },
     { name: '收攤了', text: '什麼都沒有…', fx: null },
   ] },
-  backrooms: { name: '洗衣店', icon: '🧺', slices: [] },   // 後室入口：看起來只是一間洗衣店
 };
 export const SHOP_RANGE = 3.2, SHOP_RANGE_SERVER = 4.5, SHOP_COOLDOWN_MS = 60000;
 const roulette = ['noodle', 'tea', 'chicken', 'snack'];
@@ -43,13 +42,11 @@ export function doorPos(b) {
   const P = b.params || {}, rot = b.rotation || 0, c = Math.cos(rot), s = Math.sin(rot), lx = P.doorX || 0, lz = (P.depth || b.size?.[2] || 6) / 2 + .9;
   return [b.position[0] + lx * c + lz * s, b.position[2] - lx * s + lz * c];
 }
-/** 從世界裡挑出會營業的店：所有麵店／飲料／雞排／小吃都能轉輪盤；另挑一間洗衣店（沒有就便利商店）當後室入口 */
+/** 從世界裡挑出會營業的店：所有麵店／飲料／雞排／小吃都能轉輪盤 */
 export function pickShops(world, valid = () => true) {
   const ws = world?.worldSize || { width: 0, depth: 0 };
   const reachable = b => { const [x, z] = doorPos(b); return x > 1 && z > 1 && x < ws.width - 1 && z < ws.depth - 1 && valid(x, z, .4); };   // 門口要在地圖內、走得到（地圖邊緣外的背景建築不算）
   const bs = (world?.objects || []).filter(o => o.type === 'building' && o.params?.variant && reachable(o)), out = [];
   for (const b of bs) if (roulette.includes(b.params.variant)) out.push({ id: b.id, kind: b.params.variant, door: doorPos(b) });
-  const cand = bs.filter(b => b.params.variant === 'laundry'), pool = cand.length ? cand : bs.filter(b => b.params.variant === 'convenience');
-  if (pool.length) { const b = pool[Math.floor(Math.random() * pool.length)]; out.push({ id: b.id, kind: 'backrooms', door: doorPos(b) }); }
   return out;
 }
