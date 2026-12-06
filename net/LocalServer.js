@@ -14,7 +14,7 @@ const now = () => Date.now();
 const cleanLabel = v => String(v ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 12) || '神秘物品';
 const cleanImg = v => (typeof v === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 120000 ? v : null);
 const cleanColor = v => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v) : '#c9b458');
-const CAR_HP = 120, CAR_ENTER_RANGE = 4.5, CAR_RESPAWN_MS = 25000, CAR_RAM_SPEED = 5, CAR_RAM_RANGE = 2.4, CAR_RAM_DAMAGE = 25, CAR_RAM_SELF = 10;   // 車子：3 輛、撞人 25 傷害、自己掉 10 血
+const CAR_HP = 120, CAR_ENTER_RANGE = 4.5, CAR_RESPAWN_MS = 25000, CAR_RAM_SPEED = 5, CAR_RAM_RANGE = 2, CAR_RAM_DAMAGE = 25, CAR_RAM_SELF = 10;   // 車子：3 輛、撞人 25 傷害、自己掉 10 血
 const PHOTO_RESPAWN_MS = 20000, REFILL_MS = 15000;   // 拍照道具被用掉後 20 秒在別處重新出現；一般道具每 15 秒補齊
 const TEMPLATE_NAMES = ['night_market', 'city', 'park'];
 const BOT_NAMES = ['小藍 Bot', '阿紫 Bot', '小橘 Bot', '阿綠 Bot', '小黑 Bot'];
@@ -208,11 +208,11 @@ export class LocalServer {
     const others = [...this.props];
     const nCars = Math.max(1, [...this.players.values()].filter(p => !p.left).length - 1);   // 車子數量＝參與人數 − 1
     this._carTarget = nCars;
-    for (let i = 0; i < nCars; i++) { const pos = this._randomSpot(wa, others, 8); if (!pos) break; others.push({ pos }); this._addCar(pos, Math.random() * Math.PI * 2); }
+    for (let i = 0; i <= nCars; i++) { const pos = this._randomSpot(wa, others, 8); if (!pos) break; others.push({ pos }); this._addCar(pos, Math.random() * Math.PI * 2, i === nCars ? 'scooter' : 'car'); }   // 最後多一台機車
     this._sendCars();
   }
-  _addCar(pos, yaw) { const id = 'car' + (this._carSeq++); this.cars.set(id, { id, pos, yaw, hp: CAR_HP, max: CAR_HP, driver: null, ramAt: new Map(), last: null }); }
-  _sendCars() { this._all('cars', { cars: [...(this.cars || []).values()].map(c => ({ id: c.id, pos: c.pos, yaw: c.yaw, d: c.driver, hp: c.hp, max: c.max })) }); }
+  _addCar(pos, yaw, kind = 'car') { const id = 'car' + (this._carSeq++); this.cars.set(id, { id, kind, pos, yaw, hp: CAR_HP, max: CAR_HP, driver: null, ramAt: new Map(), last: null }); }
+  _sendCars() { this._all('cars', { cars: [...(this.cars || []).values()].map(c => ({ id: c.id, kind: c.kind, pos: c.pos, yaw: c.yaw, d: c.driver, hp: c.hp, max: c.max })) }); }
   _enterCar(p, id) {
     const c = this.cars?.get(id); if (!c || c.driver || p.car || !p.pos) return;
     if (Math.hypot(c.pos[0] - p.pos[0], c.pos[2] - p.pos[2]) > CAR_ENTER_RANGE) return;
@@ -225,7 +225,7 @@ export class LocalServer {
   }
   _carWreck(c) {
     const p = this.players.get(c.driver); if (p) p.car = null;
-    this.cars.delete(c.id); this._carQ.push(now() + CAR_RESPAWN_MS);
+    this.cars.delete(c.id); this._carQ.push({ at: now() + CAR_RESPAWN_MS, kind: c.kind });
     this._all('carWreck', { id: c.id, pos: c.pos, d: c.driver }); this._sendCars();
   }
   /** 每個 tick：開車的人，車跟著人走；速度夠快撞到人就造成傷害（車子也會受損）；被打爆的車過一陣子重新出現 */
@@ -238,16 +238,16 @@ export class LocalServer {
       const speed = prev ? Math.hypot(d.pos[0] - prev.x, d.pos[2] - prev.z) / Math.max(.02, (t - prev.t) / 1000) : 0;
       if (speed < CAR_RAM_SPEED) continue;
       for (const x of this.players.values()) {
-        if (x === d || x.hp <= 0 || x.eliminatedAt || !x.pos || Math.hypot(x.pos[0] - d.pos[0], x.pos[2] - d.pos[2]) > CAR_RAM_RANGE) continue;
+        if (x === d || x.hp <= 0 || x.eliminatedAt || !x.pos || Math.hypot(x.pos[0] - d.pos[0], x.pos[2] - d.pos[2]) > (c.kind === 'scooter' ? 1.5 : CAR_RAM_RANGE)) continue;
         if (t - (c.ramAt.get(x.id) || 0) < 900) continue;
         c.ramAt.set(x.id, t); this._applyHit(d, x.id, Math.min(CAR_RAM_DAMAGE, maxRawDamage(d.heroId)));
         if (c.hp > 0 && (c.hp -= CAR_RAM_SELF) <= 0) { this._carWreck(c); break; }
         this._sendCars();
       }
     }
-    if (this._carQ?.length && t >= this._carQ[0] && this.worldAccess?.world?.worldSize) {
+    if (this._carQ?.length && t >= this._carQ[0].at && this.worldAccess?.world?.worldSize) {
       const pos = this._randomSpot(this.worldAccess, [...this.cars.values(), ...this.props], 8);
-      if (pos) { this._carQ.shift(); this._addCar(pos, Math.random() * Math.PI * 2); this._sendCars(); } else this._carQ[0] = t + 3000;
+      if (pos) { const q = this._carQ.shift(); this._addCar(pos, Math.random() * Math.PI * 2, q.kind); this._sendCars(); } else this._carQ[0].at = t + 3000;
     }
   }
   _newPropId() { return 'prop' + (this._propSeq++); }

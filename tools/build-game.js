@@ -11,6 +11,7 @@ const COPY = [
   'css', 'js', 'engine', 'characters', 'game', 'net', 'systems', 'ui', 'data',
   'vendor/three/build', 'vendor/three/examples/jsm', 'vendor/three/LICENSE',
   'web/lib/image.js',
+  ...['sedan', 'sedan-sports', 'hatchback-sports', 'taxi', 'suv', 'van', 'police', 'race'].map(n => `assets/models/cars/${n}.glb`), 'assets/models/cars/LICENSE-Kenney-CarKit.txt',
   'assets/models/mannequin.glb', 'assets/models/LICENSE-mannequin.txt',
   ...['Barbarian', 'Knight', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded', 'Rig_Medium_General', 'Rig_Medium_MovementBasic'].map(n => `assets/models/kaykit/${n}.glb`), 'assets/models/kaykit/LICENSE-KayKit.txt',
 ];
