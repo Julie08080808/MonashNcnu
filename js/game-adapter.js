@@ -237,10 +237,8 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     if (signal.aborted) return;
     match.cars = new CarSystem({ engine, session, container, signal });
     const { ShopSystem } = await import("../systems/ShopSystem.js");
-    const { BackroomsSystem } = await import("../systems/BackroomsSystem.js");
     if (signal.aborted) return;
     match.shops = new ShopSystem({ engine, session, container, signal });
-    match.backrooms = new BackroomsSystem({ engine, session, container, signal });
     const { KeyTutorial } = await import("../ui/KeyTutorial.js");
     const tutorial = new KeyTutorial(container); let tutorialShown = false;
     signal.addEventListener("abort", () => tutorial.dispose(), { once: true });

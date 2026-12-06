@@ -66,18 +66,26 @@ export class CarSystem {
       const d = c.data, drv = d.d ? E.players.get(d.d) : null;
       if (drv) {
         if (c.driver !== drv) { this._detach(c); c.driver = drv; drv.model.add(c.group); c.group.position.set(0, 0, 0); c.group.rotation.set(0, 0, 0); }
-        if (drv.hero?.visual) drv.hero.visual.visible = false;
+        if (drv.hero?.visual) { if (d.kind === 'scooter') drv.hero.visual.position.y = .3; else drv.hero.visual.visible = false; }   // 機車：騎士坐在上面（看得到）；汽車：藏起來
       } else {
         if (c.driver) this._detach(c);
         if (!c.placed) { c.group.position.set(d.pos[0], d.pos[1], d.pos[2]); c.group.rotation.set(0, d.yaw || 0, 0); c.placed = true; }
       }
     }
+    // 機車後座：乘客站在騎士後面（每個人的畫面都這樣擺）
+    for (const c of this.cars.values()) {
+      const drv = c.data.d && E.players.get(c.data.d), pa = c.data.pa && E.players.get(c.data.pa);
+      if (pa && drv) { const y = drv.model.rotation.y; pa.mesh.position.set(drv.mesh.position.x - Math.sin(y) * .55, drv.mesh.position.y, drv.mesh.position.z - Math.cos(y) * .55); pa.model.rotation.y = y; if (pa.hero?.visual) pa.hero.visual.position.y = .3; c.pax = pa; }
+      else if (c.pax) { if (c.pax.hero?.visual) c.pax.hero.visual.position.y = 0; c.pax = null; }
+    }
     // 本機玩家的駕駛狀態
-    const mine = [...this.cars.values()].find(c => c.data.d === myId);
+    const mine = [...this.cars.values()].find(c => c.data.d === myId), ride = [...this.cars.values()].find(c => c.data.pa === myId);
+    if (ride && !E.riding) { E.riding = true; if (me?.controller) me.controller.enabled = false; this.session.ui.hud.toast('坐上機車後座！（再按 F 下車）', true); }
+    else if (!ride && E.riding) { E.riding = false; if (me?.controller) me.controller.enabled = true; }
     if (mine && !E.driving) { E.driving = true; this.kind = mine.data.kind || 'car'; this.boost = { kind: 'speedBoost', value: SPEED[this.kind], until: Infinity }; E.statuses.push(this.boost); this.session.ui.hud.toast(this.kind === 'scooter' ? '騎機車！比汽車更快，靠近敵人可以撞他（再按 F 下車）' : '開車！靠近敵人可以撞他（再按 F 下車）', true); }
     else if (!mine && E.driving) { E.driving = false; this._collide(me, false); E.statuses = E.statuses.filter(s => s !== this.boost); this.boost = null; }
     this._collide(me, !!mine);
-    this._button(me, mine);
+    this._button(me, mine, ride);
   }
   /** 開車時把碰撞半徑放大成車子的大小；如果上車的位置太窄放不下，先維持人的大小，開出去有空間再放大 */
   _collide(me, driving) {
@@ -90,26 +98,27 @@ export class CarSystem {
   }
   _detach(c) {
     if (!c.driver) return;
-    if (c.driver.hero?.visual) c.driver.hero.visual.visible = true;
+    if (c.driver.hero?.visual) { c.driver.hero.visual.visible = true; c.driver.hero.visual.position.y = 0; }
     const p = c.driver.mesh.position; c.group.removeFromParent(); this.E.scene.add(c.group);
     c.group.position.set(p.x, c.data.pos?.[1] ?? p.y, p.z); c.group.rotation.set(0, c.driver.model.rotation.y, 0); c.driver = null; c.placed = true;
   }
-  _refresh() { this._button(this.E.localPlayer, [...this.cars.values()].find(c => c.data.d === this.session.me)); }
+  _refresh() { this._button(this.E.localPlayer, [...this.cars.values()].find(c => c.data.d === this.session.me), [...this.cars.values()].find(c => c.data.pa === this.session.me)); }
   _nearest(me) {
     if (!me) return null; let best = null, bd = ENTER_RANGE;
-    for (const c of this.cars.values()) { if (c.data.d) continue; const d = Math.hypot(c.group.position.x - me.mesh.position.x, c.group.position.z - me.mesh.position.z); if (d < bd) { bd = d; best = c; } }
+    for (const c of this.cars.values()) { if (c.data.d && !(c.data.kind === 'scooter' && !c.data.pa && c.data.d !== this.session.me)) continue; const d = Math.hypot(c.group.position.x - me.mesh.position.x, c.group.position.z - me.mesh.position.z); if (d < bd) { bd = d; best = c; } }
     return best;
   }
-  _button(me, mine) {
+  _button(me, mine, ride) {
     const alive = this.on && this.session.phase === 'match' && this.session.alive;
     if (!alive) { this.btn.style.display = 'none'; return; }
+    if (ride) { this.btn.style.display = 'block'; this.btn.textContent = '下車 ［F］（坐後座）'; return; }
     if (mine) { this.btn.style.display = 'block'; this.btn.textContent = `下車 ［F］ · 車況 ${Math.max(0, Math.round(mine.data.hp))}/${mine.data.max}`; return; }
     const near = this._nearest(me);
-    this.btn.style.display = near ? 'block' : 'none'; if (near) this.btn.textContent = near.data.kind === 'scooter' ? '騎機車 ［F］' : '上車 ［F］';
+    this.btn.style.display = near ? 'block' : 'none'; if (near) this.btn.textContent = near.data.kind === 'scooter' ? (near.data.d ? '坐後座 ［F］' : '騎機車 ［F］') : '上車 ［F］';
   }
   toggle() {
     const s = this.session; if (s.phase !== 'match' || !s.alive) return;
-    if (this.E.driving) return s.send('exitCar', {});
+    if (this.E.driving || this.E.riding) return s.send('exitCar', {});
     const near = this._nearest(this.E.localPlayer); if (near) s.send('enterCar', { id: near.data.id });
   }
   onWreck(d) {
@@ -118,7 +127,8 @@ export class CarSystem {
     const me = E.localPlayer; if (me && me.mesh.position.distanceTo(at) < 14) E._shake(.7);   // 爆炸才震動
     if (d.d === this.session.me) this.session.ui.hud.toast('車子被打爆了！', true);
   }
-  clear() { for (const c of this.cars.values()) { this._detach(c); c.group.removeFromParent(); } this.cars.clear(); this.on = false; this.btn.style.display = 'none'; if (this.E.driving) { this.E.driving = false; this._collide(this.E.localPlayer, false); this.E.statuses = this.E.statuses.filter(s => s !== this.boost); } }
+  clear() { for (const c of this.cars.values()) { this._detach(c); c.group.removeFromParent(); } this.cars.clear(); this.on = false; this.btn.style.display = 'none'; if (this.E.riding) { this.E.riding = false; const lp = this.E.localPlayer; if (lp?.controller) lp.controller.enabled = true; }
+    if (this.E.driving) { this.E.driving = false; this._collide(this.E.localPlayer, false); this.E.statuses = this.E.statuses.filter(s => s !== this.boost); } }
   dispose() {
     this.clear(); this.btn.remove(); this.offCars?.(); this.offWreck?.(); this.offEnd?.();
     const i = this.E.frameHooks.indexOf(this.frame); if (i >= 0) this.E.frameHooks.splice(i, 1);

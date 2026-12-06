@@ -424,7 +424,7 @@ export class MazeEngine {
    * the 五行 buttons pass an element and keep the character's damage / range.
    */
   attack(opts = {}) {
-    if (this.driving && !opts.visualOnly) return false;   // 開車中不能出拳
+    if ((this.driving || this.riding) && !opts.visualOnly) return false;   // 開車中不能出拳
     if (this.attackHook) opts = this.attackHook(opts) || opts;
     const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now();
     const cfg = p?.config, na = cfg?.normalAttack || {};
@@ -453,7 +453,7 @@ export class MazeEngine {
 
   /** The character's exclusive skill (專屬技能). Returns false while on cooldown. */
   skill(opts = {}) {
-    if (this.driving && !opts.visualOnly) return false;
+    if ((this.driving || this.riding) && !opts.visualOnly) return false;
     const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now(), cfg = p?.config;
     if (!p || !p.hp || !cfg?.skill) return false;
     const cd = cfg.skill.cooldown ?? 6000, net = this.authority === 'server';
