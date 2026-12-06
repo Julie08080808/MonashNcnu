@@ -39,7 +39,9 @@ export class BaseCharacter {
   init() {
     try { this._install(this.buildProcedural(), 'procedural'); }
     catch (err) { console.error('[character] procedural build failed', err); this._install(this._emergencyModel(), 'emergency'); }
-    this.glbReady = this.config.model.glb ? this.loadGLB(this.config.model.glb) : Promise.resolve(false);   // 外部模型載入完成（失敗也會 resolve）
+    // 外部模型載入前先藏起臨時的程式小人，不然會看到小人閃一下再換成真正的角色（殘影）
+    if (this.config.model.glb) this.visual.visible = false;
+    this.glbReady = this.config.model.glb ? this.loadGLB(this.config.model.glb).finally(() => { this.visual.visible = true; }) : Promise.resolve(false);   // 外部模型載入完成（失敗也會 resolve）
     return this;
   }
 

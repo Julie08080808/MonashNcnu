@@ -146,7 +146,8 @@ export class MazeEngine {
   setQuality(q = 'auto') {
     this.autoQuality = q === 'auto';
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-    const name = q === 'auto' ? (coarse ? 'mobile' : detectQuality()) : (QUALITY[q] ? q : 'high');
+    const forced = new URLSearchParams(location.search).get('quality');   // 網址加 ?quality=high 可強制高畫質
+    const name = QUALITY[forced] ? forced : q === 'auto' ? 'mobile' : (QUALITY[q] ? q : 'high');   // 電腦和手機預設用同一套畫質（手機畫質）
     this.quality = name; const Q = QUALITY[name];
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pixelRatio));
     if (this.moon) { this.moon.castShadow = Q.shadow > 0; if (Q.shadow) this.moon.shadow.mapSize.set(Q.shadow, Q.shadow); this.moon.shadow.map?.dispose(); this.moon.shadow.map = null; }
@@ -423,6 +424,7 @@ export class MazeEngine {
    * the 五行 buttons pass an element and keep the character's damage / range.
    */
   attack(opts = {}) {
+    if (this.driving && !opts.visualOnly) return false;   // 開車中不能出拳
     if (this.attackHook) opts = this.attackHook(opts) || opts;
     const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now();
     const cfg = p?.config, na = cfg?.normalAttack || {};
@@ -439,40 +441,19 @@ export class MazeEngine {
     const origin = p.mesh.position.clone(), dir = opts.dir ? new THREE.Vector3(opts.dir[0], 0, opts.dir[2]).normalize() : this.facing.clone();
     if (opts.dir && p.controller) p.controller.setYaw(Math.atan2(dir.x, dir.z));
     const color = new THREE.Color(opts.element ? (ELEMENTS[element] || 0xffffff) : (cfg?.color || ELEMENTS[element] || 0xffffff));
-    let hits;
-    if (shapeKind === 'line') { // projectile-style beam (雷箭 / 種子彈 / 能量彈)
-      const width = na.width ?? .6;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(range, width * .6), this._glowMat(color, .6));
-      m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
-      m.position.copy(origin).addScaledVector(dir, range / 2 + .3); m.position.y = .9;
-      this._fx(m, 260, { op: .7, grow: .05 });
-      const head = new THREE.Mesh(new THREE.SphereGeometry(.18, 12, 8), this._glowMat(color, .9));
-      head.position.copy(origin).addScaledVector(dir, range + .3); head.position.y = .9;
-      this._fx(head, 300, { op: .9, grow: 1.2 });
-      hits = visual ? [] : this._hitEnemies(p, origin, (e, d) => { const along = d.dot(dir), perp = Math.abs(d.x * dir.z - d.z * dir.x); return along > 0 && along < range + .4 && perp < width / 2 + .35; }, damage, element);
-    } else {
-      const shape = new THREE.Shape(); shape.moveTo(0, 0);
-      for (let i = 0; i <= 40; i++) { const a = -angle * Math.PI / 360 + i * angle * Math.PI / 180 / 40; shape.lineTo(Math.cos(a) * range, -Math.sin(a) * range); }
-      shape.closePath();
-      const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), this._glowMat(color, .5));
-      m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = -Math.atan2(dir.z, dir.x);
-      m.position.copy(origin); m.position.y = .1;
-      this._fx(m, 380, { op: .5 });
-      hits = visual ? [] : this._hitEnemies(p, origin, (e, d, dist) => dist <= range && dist > .001 && d.clone().normalize().dot(dir) >= Math.cos(angle * Math.PI / 360), damage, element);
-    }
-    this._flash(color, origin.clone().add(new THREE.Vector3(0, 1, 0)).addScaledVector(dir, 1.2), 22, 280);
-    const tip = origin.clone().addScaledVector(dir, Math.min(range, 4)); tip.y = .9;
-    this._burst(color, origin.clone().addScaledVector(dir, 1).setY(1), dir, { count: 26, speed: 8, spread: shapeKind === 'line' ? .35 : 1.4 });
-    this._shockwave(color, tip, 1.6);
-    this._shockwave(color, origin, 1.1, 300);
-    for (const h of hits || []) { const t = this.players.get(h.id)?.mesh?.position; if (t) { this._burst(0xffffff, t.clone().setY(1.1), dir, { count: 18, speed: 6, spread: 6, size: .08 }); this._shockwave(color, t, 1.8, 360); this._flash(0xffffff, t.clone().setY(1.2), 30, 160); } }
-    if (!opts.visualOnly || opts.actor === this.localId) this._shake(hits?.length ? .55 : .3);
+    // 普攻＝出拳：一顆拳頭往前打出去（沒有光束／光波），命中才有小火花
+    const reach = Math.min(range, 3);
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(.24, 14, 10), new THREE.MeshStandardMaterial({ color: '#f0c8a0', emissive: color, emissiveIntensity: .25, roughness: .6, transparent: true }));
+    fist.position.copy(origin).addScaledVector(dir, .5); fist.position.y = 1.15;
+    this._fx(fist, 260, { op: 1, grow: 0 }); this.effects[this.effects.length - 1].vel = dir.clone().multiplyScalar(reach / .16); this.effects[this.effects.length - 1].fist = true;
+    const hits = visual ? [] : this._hitEnemies(p, origin, (e, d, dist) => dist <= range && dist > .001 && d.clone().normalize().dot(dir) >= Math.cos(angle * Math.PI / 360), damage, element);
     if (!visual) this.onEvent({ type: 'attack', element: opts.element || null, name: opts.element ? null : na.name, hits, origin: origin.toArray(), direction: dir.toArray() });
     return true;
   }
 
   /** The character's exclusive skill (專屬技能). Returns false while on cooldown. */
   skill(opts = {}) {
+    if (this.driving && !opts.visualOnly) return false;
     const visual = !!opts.visualOnly, p = this.players.get(opts.actor ?? this.localId), now = performance.now(), cfg = p?.config;
     if (!p || !p.hp || !cfg?.skill) return false;
     const cd = cfg.skill.cooldown ?? 6000, net = this.authority === 'server';
@@ -679,7 +660,7 @@ export class MazeEngine {
       const c = p.controller, im = this.inputs, inp = this._input;
       if (this.statuses.length) this.statuses = this.statuses.filter(s => now < s.until);
       c.speedMul = this.statuses.reduce((k, s) => s.kind === 'slow' || s.kind === 'speedBoost' ? k * s.value : k, 1);
-      inp.axis = im.axis; inp.run = im.run; inp.jump = im.consumeJump();
+      inp.axis = im.axis; inp.run = im.run || !!this.driving; inp.jump = im.consumeJump() && !this.driving;   // 開車時固定用跑的速度、不能跳
       c.update(dt, inp, this.camera);
       p.hero.update(dt, c);
       this._groundDecals(p);
@@ -717,6 +698,7 @@ export class MazeEngine {
     for (const e of this.effects) {
       const k = Math.max(0, (e.end - now) / e.dur);
       if (e.follow) e.mesh.position.set(e.follow.mesh.position.x, e.follow.mesh.position.y, e.follow.mesh.position.z);
+      if (e.fist) { e.mesh.position.addScaledVector(e.vel, dt); e.mesh.material.opacity = Math.min(1, k * 4); continue; }
       if (e.vel) { e.mesh.position.addScaledVector(e.vel, dt); e.vel.y -= (e.grav ?? 9) * dt; e.vel.multiplyScalar(1 - Math.min(1, dt * 1.5)); }
       if (e.light) e.mesh.intensity = e.light * k;
       else { e.mesh.material.opacity = (e.follow ? Math.min(1, k * 6) : k) * e.op; if (e.grow) e.mesh.scale.setScalar(1 + (1 - k) * e.grow); }

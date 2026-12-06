@@ -49,11 +49,11 @@
 /* ---- match HUD ---- */
 .hud{position:absolute;inset:0;pointer-events:none;z-index:3;font-size:13px}
 .hud[hidden]{display:none}
-.hud-top{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center}
+.hud-top{position:absolute;top:10px;right:10px;display:flex;gap:10px;align-items:center}
 .hud-timer{font:800 22px ui-monospace,monospace;padding:4px 12px;border-radius:10px;background:#0b1622cc;border:1px solid #2c4a5e}
 .hud-timer.low{color:#ff8a8a;border-color:#ff7a8a}
 .hud-alive{padding:4px 10px;border-radius:10px;background:#0b1622cc;border:1px solid #2c4a5e}
-.hud-feed{position:absolute;top:52px;right:10px;display:flex;flex-direction:column;gap:4px;align-items:flex-end;max-width:60%}
+.hud-feed{position:absolute;top:56px;right:10px;display:flex;flex-direction:column;gap:4px;align-items:flex-end;max-width:60%}
 .hud-feed div{padding:4px 9px;border-radius:8px;background:#0b1622d9;border:1px solid #3a2a3c;font-size:12px}
 .hud-center{position:absolute;top:38%;left:50%;transform:translate(-50%,-50%);white-space:pre-line;text-align:center;font-size:26px;font-weight:800;text-shadow:0 2px 14px #000}
 .hud-center[hidden],.hud-toast[hidden],.hud-spec[hidden]{display:none}

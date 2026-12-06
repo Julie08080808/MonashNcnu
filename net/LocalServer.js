@@ -14,6 +14,7 @@ const now = () => Date.now();
 const cleanLabel = v => String(v ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 12) || '神秘物品';
 const cleanImg = v => (typeof v === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 120000 ? v : null);
 const cleanColor = v => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v) : '#c9b458');
+const CAR_HP = 120, CAR_ENTER_RANGE = 4.5, CAR_RESPAWN_MS = 25000, CAR_RAM_SPEED = 5, CAR_RAM_RANGE = 2.4, CAR_RAM_DAMAGE = 25, CAR_RAM_SELF = 10;   // 車子：3 輛、撞人 25 傷害、自己掉 10 血
 const PHOTO_RESPAWN_MS = 20000, REFILL_MS = 15000;   // 拍照道具被用掉後 20 秒在別處重新出現；一般道具每 15 秒補齊
 const TEMPLATE_NAMES = ['night_market', 'city', 'park'];
 const BOT_NAMES = ['小藍 Bot', '阿紫 Bot', '小橘 Bot', '阿綠 Bot', '小黑 Bot'];
@@ -95,6 +96,8 @@ export class LocalServer {
       case 'throw': if (p && this.phase === 'match' && !p.eliminatedAt) this._throw(p, d); return;
       case 'useProp': if (p && this.phase === 'match' && !p.eliminatedAt) this._useProp(p); return;
       case 'drop': if (p && this.phase === 'match') this._dropProp(p); return;
+      case 'enterCar': if (p && this.phase === 'match' && !p.eliminatedAt) this._enterCar(p, d.id); return;
+      case 'exitCar': if (p && this.phase === 'match') this._exitCar(p); return;
       case 'propSwing': if (p && this.phase === 'match' && !p.eliminatedAt) this._propSwing(p, d); return;
       case 'useItem': if (p && this.phase === 'match' && !p.eliminatedAt) this._useItem(p, d.index | 0); return;
     }
@@ -118,8 +121,11 @@ export class LocalServer {
     const ps = [...this.players.values()].filter(p => !p.left);
     if (this.phase === 'scenePhoto' && (force || ps.every(p => p.scene))) {
       for (const p of ps) p.scene ||= structuredClone(DEFAULT_TEMPLATES[this.template] || DEFAULT_TEMPLATES.night_market);
+      // 地圖＝3 個地方接在一起（夜市、城市、公園）；房間挑到的那張排在最前面（出生區），其餘依序接在後面
+      const order = ['night_market', 'city', 'park'], first = Math.max(0, order.indexOf(this.template));
+      this._regionSpecs = [0, 1, 2].map(i => structuredClone(DEFAULT_TEMPLATES[order[(first + i) % 3]]));
       this.seed = Number.isFinite(this.fixedSeed) ? this.fixedSeed : Math.floor(Math.random() * 1e9);
-      this.specs = mergeSceneSpecs(ps.map(p => p.scene), 3);
+      this.specs = this._regionSpecs || mergeSceneSpecs(ps.map(p => p.scene), 3);
       this._all('scene', { specs: this.specs, seed: this.seed });
       this._setPhase('heroSelect', this.rules.phaseTimeouts.heroSelect);
     } else if (this.phase === 'heroSelect' && (force || ps.every(p => p.picked))) {
@@ -176,7 +182,9 @@ export class LocalServer {
     this.buildings = new Map((this.worldAccess?.world?.objects || []).filter(isDestructible).map(b => [b.id, { id: b.id, hp: maxHpOf(b), max: maxHpOf(b), rect: buildingRect(b), height: heightOf(b) }]));
     for (const p of this.players.values()) p.held = null;
     const wa = this.worldAccess; if (!wa?.world?.worldSize) return this._sendProps();
-    for (let i = 0; this.props.length < PROP_COUNT && i < 60; i++) {
+    const propCount = PROP_COUNT * Math.max(1, this.worldAccess.world.regions?.length || 1);   // 地圖越大（連接的區域越多），道具越多
+    this._propCount = propCount;
+    for (let i = 0; this.props.length < propCount && i < 120; i++) {
       const pos = this._randomSpot(wa, this.props); if (!pos) break;
       const kind = PROP_KINDS[this.props.length % PROP_KINDS.length];
       this.props.push({ id: this._newPropId(), kind, pos, held: null, dur: PROP_TYPES[kind].uses });
@@ -185,10 +193,61 @@ export class LocalServer {
       const pos = this._randomSpot(wa, this.props, 3); if (!pos) continue;
       this.props.push({ id: this._newPropId(), kind: 'photo', label: d.label, color: d.color, el: d.el, parts: d.parts, img: d.img, pos, held: null, dur: PROP_TYPES.photo.uses });
     }
-    this._photoDrops = [];
+    this._spawnCars();
+    this._photoPool = this._photoDrops; this._photoDrops = [];
     this._sendProps();
     const art = {}; for (const o of this.props) if (o.img) art[o.id] = { img: o.img }; else if (o.parts) art[o.id] = o.parts;   // 圖案只在開始時送一次（不放進每次更新，太大）
     this._all('propArt', { art });
+  }
+  /* ------------------------------------------------------------ 車子：上車後角色移動變成車速，撞人造成傷害，車子有血量 */
+  _spawnCars() {
+    this.cars = new Map(); this._carSeq = 0; this._carQ = [];
+    for (const p of this.players.values()) p.car = null;
+    const wa = this.worldAccess; if (!wa?.world?.worldSize) return this._sendCars();
+    const others = [...this.props];
+    const nCars = Math.max(1, [...this.players.values()].filter(p => !p.left).length - 1);   // 車子數量＝參與人數 − 1
+    this._carTarget = nCars;
+    for (let i = 0; i < nCars; i++) { const pos = this._randomSpot(wa, others, 8); if (!pos) break; others.push({ pos }); this._addCar(pos, Math.random() * Math.PI * 2); }
+    this._sendCars();
+  }
+  _addCar(pos, yaw) { const id = 'car' + (this._carSeq++); this.cars.set(id, { id, pos, yaw, hp: CAR_HP, max: CAR_HP, driver: null, ramAt: new Map(), last: null }); }
+  _sendCars() { this._all('cars', { cars: [...(this.cars || []).values()].map(c => ({ id: c.id, pos: c.pos, yaw: c.yaw, d: c.driver, hp: c.hp, max: c.max })) }); }
+  _enterCar(p, id) {
+    const c = this.cars?.get(id); if (!c || c.driver || p.car || !p.pos) return;
+    if (Math.hypot(c.pos[0] - p.pos[0], c.pos[2] - p.pos[2]) > CAR_ENTER_RANGE) return;
+    this._dropProp(p); c.driver = p.id; p.car = c.id; c.last = null; this._sendCars();
+  }
+  _exitCar(p) {
+    const c = this.cars?.get(p.car); p.car = null; if (!c) return;
+    c.driver = null; if (p.pos) { c.pos = [p.pos[0], p.pos[1], p.pos[2]]; c.yaw = p.yaw || 0; }
+    this._sendCars();
+  }
+  _carWreck(c) {
+    const p = this.players.get(c.driver); if (p) p.car = null;
+    this.cars.delete(c.id); this._carQ.push(now() + CAR_RESPAWN_MS);
+    this._all('carWreck', { id: c.id, pos: c.pos, d: c.driver }); this._sendCars();
+  }
+  /** 每個 tick：開車的人，車跟著人走；速度夠快撞到人就造成傷害（車子也會受損）；被打爆的車過一陣子重新出現 */
+  _stepCars(t) {
+    if (!this.cars) return;
+    for (const c of [...this.cars.values()]) {
+      const d = c.driver && this.players.get(c.driver);
+      if (!d || d.eliminatedAt || !d.pos) continue;
+      const prev = c.last; c.pos = [d.pos[0], d.pos[1], d.pos[2]]; c.yaw = d.yaw || 0; c.last = { x: d.pos[0], z: d.pos[2], t };
+      const speed = prev ? Math.hypot(d.pos[0] - prev.x, d.pos[2] - prev.z) / Math.max(.02, (t - prev.t) / 1000) : 0;
+      if (speed < CAR_RAM_SPEED) continue;
+      for (const x of this.players.values()) {
+        if (x === d || x.hp <= 0 || x.eliminatedAt || !x.pos || Math.hypot(x.pos[0] - d.pos[0], x.pos[2] - d.pos[2]) > CAR_RAM_RANGE) continue;
+        if (t - (c.ramAt.get(x.id) || 0) < 900) continue;
+        c.ramAt.set(x.id, t); this._applyHit(d, x.id, Math.min(CAR_RAM_DAMAGE, maxRawDamage(d.heroId)));
+        if (c.hp > 0 && (c.hp -= CAR_RAM_SELF) <= 0) { this._carWreck(c); break; }
+        this._sendCars();
+      }
+    }
+    if (this._carQ?.length && t >= this._carQ[0] && this.worldAccess?.world?.worldSize) {
+      const pos = this._randomSpot(this.worldAccess, [...this.cars.values(), ...this.props], 8);
+      if (pos) { this._carQ.shift(); this._addCar(pos, Math.random() * Math.PI * 2); this._sendCars(); } else this._carQ[0] = t + 3000;
+    }
   }
   _newPropId() { return 'prop' + (this._propSeq++); }
   /** 道具用完／壞掉／飛出去落地：移除。拍照道具過一陣子會在地圖別處重新出現（PHOTO_RESPAWN_MS）。 */
@@ -211,7 +270,7 @@ export class LocalServer {
     if (t >= this._nextRefill) {
       this._nextRefill = t + REFILL_MS;
       const generic = () => this.props.filter(q => q.kind !== 'photo').length;
-      for (let i = 0; generic() < PROP_COUNT && i < 30; i++) {
+      for (let i = 0; generic() < (this._propCount || PROP_COUNT) && i < 30; i++) {
         const pos = this._randomSpot(wa, this.props); if (!pos) break;
         const kind = PROP_KINDS[Math.floor(Math.random() * PROP_KINDS.length)];
         this.props.push({ id: this._newPropId(), kind, pos, held: null, dur: PROP_TYPES[kind].uses }); added++;
@@ -235,7 +294,7 @@ export class LocalServer {
     }
   }
   _pickup(p, id) {
-    if (p.held) return;
+    if (p.held || p.car) return;
     const o = (this.props || []).find(q => q.id === id);
     if (!o || o.held || o.fly || !p.pos) return;
     if (Math.hypot(o.pos[0] - p.pos[0], o.pos[2] - p.pos[2]) > PICKUP_RANGE_SERVER) return;
@@ -292,7 +351,7 @@ export class LocalServer {
     const el = ELEMENT_INFO[o.el] ? o.el : '通用', info = ELEMENT_INFO[el], at = now();
     const foes = [...this.players.values()].filter(x => x !== p && x.hp > 0 && !x.eliminatedAt && x.pos && Math.hypot(x.pos[0] - p.pos[0], x.pos[2] - p.pos[2]) <= 12)
       .sort((a, b) => Math.hypot(a.pos[0] - p.pos[0], a.pos[2] - p.pos[2]) - Math.hypot(b.pos[0] - p.pos[0], b.pos[2] - p.pos[2]));
-    const near = foes[0] || null; let target = null, text = info.text;
+    const near = foes[0] || null; let target = null, text = info.text, fxEl = el, fxName = info.name;
     const heal = frac => { const v = Math.round(p.maxHp * frac), before = p.hp; p.hp = Math.min(p.maxHp, p.hp + v); this._all('hit', { from: p.id, to: p.id, damage: -(p.hp - before), hp: p.hp }); };
     switch (el) {
       case '金': p.statuses.push({ kind: 'pierce', value: .4, until: at + 8000 }); break;
@@ -301,12 +360,27 @@ export class LocalServer {
       case '火': p.statuses.push({ kind: 'damageBoost', value: 1.5, until: at + 8000 }); break;
       case '土': if (near) { target = near.id; if (near.bot) near.statuses.push({ kind: 'slow', value: .6, until: at + 5000 }); else this._send(near.id, 'status', { kind: 'slow', value: .6, ms: 5000 }); } else text += '（附近沒有敵人）'; break;
       case '雷': if (near) { target = near.id; this._applyHit(p, near.id, Math.round(this._heroDamage(p) * 1.8)); } else text += '（附近沒有敵人）'; break;
-      case '光': this._all('reveal', { by: p.id, ms: 8000 }); break;
+      case '光': {   // 偷走最近、且頭上舉著道具的敵人的道具
+        const vic = foes.find(x => x.held && (this.props || []).some(q => q.id === x.held));
+        if (!vic) { this._all('propUsed', { id: p.id, el, name: info.name, text: info.text + '（附近沒有人舉著道具，寶物保留）', target: null, keep: true }); return; }
+        const st = this.props.find(q => q.id === vic.held); target = vic.id; text = `偷走了 ${vic.name || '對手'} 的${st.label || '道具'}！`;
+        vic.held = null; p.held = null; this._removeProp(o);
+        st.held = p.id; p.held = st.id; break;
+      }
       case '暗': if (near) { target = near.id; if (!near.bot) this._send(near.id, 'blind', { ms: 5000 }); } else text += '（附近沒有敵人）'; break;
-      default: heal(.05);
+      default: {   // 無屬性：隨機炸彈或黑幕
+        if (Math.random() < .5) {   // 炸彈：6 公尺內所有敵人受到爆炸傷害
+          fxEl = '火'; fxName = '炸彈'; const hit = foes.filter(x => Math.hypot(x.pos[0] - p.pos[0], x.pos[2] - p.pos[2]) <= 6);
+          for (const x of hit) this._applyHit(p, x.id, Math.round(this._heroDamage(p) * 1.5));
+          text = hit.length ? `炸彈爆炸！炸到 ${hit.length} 人` : '炸彈爆炸了…但附近沒有人';
+        } else {   // 黑幕：12 公尺內所有敵人視野變暗 5 秒
+          fxEl = '暗'; fxName = '黑幕'; for (const x of foes) if (!x.bot) this._send(x.id, 'blind', { ms: 5000 });
+          text = foes.length ? `黑幕籠罩！${foes.length} 人視野變暗 5 秒` : '黑幕展開了…但附近沒有人';
+        }
+      }
     }
-    p.held = null; this._removeProp(o);
-    this._all('propUsed', { id: p.id, el, name: info.name, text, target });
+    if (el !== '光') { p.held = null; this._removeProp(o); }
+    this._all('propUsed', { id: p.id, el: fxEl, name: fxName, text, target });
     this._sendProps();
   }
   _target(id) { return this.players.get(id) || this.capsules.get(id); }
@@ -321,6 +395,11 @@ export class LocalServer {
       const ab = Math.min(t.shield.hp, dmg); t.shield.hp -= ab; dmg -= ab;
       if (!dmg) return this._all('hit', { from: attacker.id, to: t.id, damage: 0, hp: t.hp });
     }
+    if (t.car && this.cars?.get(t.car)) {   // 坐在車上：傷害先由車子承受，車子被打爆才下車
+      const c = this.cars.get(t.car); c.hp -= dmg; this._all('hit', { from: attacker.id, to: t.id, damage: 0, hp: t.hp });
+      if (c.hp <= 0) this._carWreck(c); else this._sendCars();
+      return;
+    }
     const dealt = Math.min(dmg, t.hp); // overkill does not count toward damageDealt
     t.hp = Math.max(0, t.hp - dmg); attacker.damageDealt = (attacker.damageDealt || 0) + dealt;
     this._all('hit', { from: attacker.id, to: t.id, damage: dealt, hp: t.hp });
@@ -328,8 +407,18 @@ export class LocalServer {
     if (this.players.has(t.id)) { attacker.kills = (attacker.kills || 0) + 1; this._eliminate(t, attacker.id); }
     else this._capsuleDown(t, attacker);
   }
+  /** NPC（膠囊靶／機器人）被打倒：在原地掉出一個道具（拍照道具優先，沒有就掉一般道具） */
+  _dropLoot(pos) {
+    if (!pos || !this.props) return;
+    const at = [pos[0], pos[1] || 0, pos[2]], pool = this._photoPool || [];
+    let o;
+    if (pool.length) { const d = pool[Math.floor(Math.random() * pool.length)]; o = { id: this._newPropId(), kind: 'photo', label: d.label, color: d.color, el: d.el, parts: d.parts, img: d.img, pos: at, held: null, dur: PROP_TYPES.photo.uses }; this._all('propArt', { art: { [o.id]: o.img ? { img: o.img } : o.parts || null } }); }
+    else { const kind = PROP_KINDS[Math.floor(Math.random() * PROP_KINDS.length)]; o = { id: this._newPropId(), kind, pos: at, held: null, dur: PROP_TYPES[kind].uses }; }
+    this.props.push(o); this._sendProps();
+  }
   _capsuleDown(c, by) {
     const R = this.rules.capsules;
+    this._dropLoot(c.pos);
     c.respawnAt = R.respawnSeconds ? now() + R.respawnSeconds * 1000 : 0;
     // reward (TODO 規則待定)：50% 回 15 HP，50% 得到一個隨機道具（未滿上限時）
     if (R.drop === 'healOrItem' && by && !by.eliminatedAt) {
@@ -339,7 +428,7 @@ export class LocalServer {
   }
   _eliminate(p, byId, reason = 'hp') {
     if (p.eliminatedAt) return;
-    this._dropProp(p);
+    this._dropProp(p); if (p.car) this._exitCar(p); if (p.bot) this._dropLoot(p.pos);
     // 被打倒：10 秒後復活（斷線／離開才是永久淘汰）
     const out = reason !== 'hp', respawnMs = out ? 0 : (this.rules.respawnSeconds ?? 10) * 1000;
     p.eliminatedAt = now(); p.hp = 0; p.survivedMs = p.eliminatedAt - this.startAt; p.deaths = (p.deaths || 0) + 1; p.out = out; p.respawnAt = out ? 0 : p.eliminatedAt + respawnMs;
@@ -401,10 +490,10 @@ export class LocalServer {
       if (p.bot && !p.eliminatedAt) this._botStep(p, dt, t);
     }
     for (const c of this.capsules.values()) if (c.hp <= 0 && c.respawnAt && t > c.respawnAt) { c.hp = c.maxHp; c.respawnAt = 0; }
-    this._stepFlying(dt); this._refreshProps(t);
+    this._stepFlying(dt); this._refreshProps(t); this._stepCars(t);
     this._all('state', {
       remainingMs: Math.max(0, this.endAt - t),
-      players: ps.map(p => ({ id: p.id, p: p.pos, yaw: p.yaw, g: p.g, hp: p.hp })),
+      players: ps.map(p => ({ id: p.id, p: p.pos, yaw: p.yaw, g: p.g, hp: p.hp, car: p.car || undefined })),
       capsules: [...this.capsules.values()].map(c => ({ id: c.id, hp: c.hp })),
     });
     const alive = ps.filter(p => !p.out);   // 還沒被永久淘汰的（死掉等復活的也算）

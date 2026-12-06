@@ -61,7 +61,7 @@ function bindControls(arena, engine, signal, { canAct, useItem }) {
         engine.setMovement(0, 0);
     };
     bind(joystick, "pointerdown", event => {
-        if (pointer !== null) return;
+        if (pointer !== null) release();   // 上一次的手指事件遺失（卡住）：重新點一下搖桿就會重置
         event.preventDefault();
         pointer = event.pointerId;
         joystick.setPointerCapture(pointer);
@@ -76,6 +76,12 @@ function bindControls(arena, engine, signal, { canAct, useItem }) {
         });
     }
     bind(window, "blur", release);
+    // 保險：手指離開螢幕、被系統打斷（來電、通知列、切換 App）卻沒收到 pointerup 時，搖桿也要放開
+    for (const type of ["pointerup", "pointercancel"]) bind(window, type, event => { if (event.pointerId === pointer) release(); });
+    for (const type of ["touchend", "touchcancel"]) bind(window, type, event => { if (pointer !== null && event.touches.length === 0) release(); });
+    bind(document, "visibilitychange", () => { if (document.hidden) release(); });
+    bind(window, "pagehide", release);
+    bind(window, "contextmenu", event => { event.preventDefault(); release(); });
     signal.addEventListener("abort", release, { once: true });
 }
 
@@ -227,6 +233,13 @@ async function loadGame(match, { container, roomId, roomCode, userId, nickname, 
     if (signal.aborted) return;
     match.buildings = new BuildingSystem({ engine, session, signal });  // 要在道具之前建立：揮道具時會問它打到哪些建築
     match.props = new PropSystem({ engine, session, container, signal });
+    const { CarSystem } = await import("../systems/CarSystem.js");
+    if (signal.aborted) return;
+    match.cars = new CarSystem({ engine, session, container, signal });
+    const { KeyTutorial } = await import("../ui/KeyTutorial.js");
+    const tutorial = new KeyTutorial(container); let tutorialShown = false;
+    signal.addEventListener("abort", () => tutorial.dispose(), { once: true });
+    match.timers.push(setInterval(() => { if (!tutorialShown && session?.phase === "match") { tutorialShown = true; tutorial.show(); } }, 300));
     const { MiniMap } = await import("../systems/MiniMap.js");
     match.minimap = new MiniMap({ engine, session, container, signal, props: match.props });
 

@@ -230,12 +230,21 @@ export class CharacterSelect {
     const imgs = this.el.querySelectorAll('.cs-card img');
     if (!this.stage) return;
     const stage = this.stage;
-    for (const [i, c] of ROSTER.entries()) {
-      if (this.stage !== stage) return;   // 中途關掉了
-      if (!thumbs.has(c.id)) { try { for (let t = 0; t < 3 && !thumbs.has(c.id) && this.stage === stage; t++) { const url = await stage.snapshot(c.id, 160, 180); if (url) thumbs.set(c.id, url); } } catch (err) { console.warn('[select] thumbnail failed', c.id, err); } }
-      if (thumbs.has(c.id)) imgs[i].src = thumbs.get(c.id);
-    }
-    if (this.stage === stage) { this._fit(); stage.heroId !== this.selected && stage.show(this.selected); }
+    // 縮圖用另一個看不見的舞台來拍，主舞台不會閃過其他角色（殘影）
+    let ts = null;
+    try {
+      for (const [i, c] of ROSTER.entries()) {
+        if (this.stage !== stage) return;   // 中途關掉了
+        if (!thumbs.has(c.id)) {
+          try {
+            ts ||= new PreviewStage(document.createElement('canvas'));
+            for (let t = 0; t < 2 && !thumbs.has(c.id); t++) { const url = await ts.snapshot(c.id, 160, 180); if (url) thumbs.set(c.id, url); }
+          } catch (err) { console.warn('[select] thumbnail failed', c.id, err); }
+        }
+        if (thumbs.has(c.id)) imgs[i].src = thumbs.get(c.id);
+      }
+    } finally { ts?.dispose(); }
+    if (this.stage === stage && stage.heroId !== this.selected) stage.show(this.selected);
   }
 
   _fit() {

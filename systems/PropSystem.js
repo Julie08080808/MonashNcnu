@@ -169,6 +169,7 @@ export class PropSystem {
     const col = new THREE.Color(info.color), dir = new THREE.Vector3(0, 0, 1);
     if (p) { const at = p.mesh.position.clone(); E._shockwave(col, at, 2.6, 700); E._burst(col, at.clone().setY(1), dir, { count: 30, speed: 5, spread: 6 }); E._flash(col, at.clone().setY(1.4), 26, 400); }
     if (tgt) { const at = tgt.mesh.position.clone(); E._shockwave(col, at, 2.2, 600); E._burst(col, at.clone().setY(1.2), dir, { count: 26, speed: 6, spread: 6 }); E._flash(col, at.clone().setY(1.5), 30, 300); if (d.el === '雷') { const bolt = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 14, 6), E._glowMat(col, .95)); bolt.position.copy(at).setY(7); E._fx(bolt, 260, { op: .95 }); if (d.target === this.session.me) E._shake(.8); } }
+    if (d.name === '炸彈') E._shake(.9);   // 只有炸彈才震動畫面
     if (d.id === this.session.me) this.session.ui.hud.toast(`使用 ${d.name}：${d.text}`, true);
     else if (d.target === this.session.me) this.session.ui.hud.toast(`被 ${d.name} 影響了（${d.el}）`, true);
   }

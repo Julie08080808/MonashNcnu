@@ -24,9 +24,9 @@ export const ELEMENT_INFO = {
   '火': { name: '烈焰之心', color: '#e8452c', text: '攻擊傷害增加 50%（8 秒）' },
   '土': { name: '大地之石', color: '#9a6a3a', text: '最近的敵人移動速度降低 40%（5 秒）' },
   '雷': { name: '雷鳴結晶', color: '#a24be0', text: '召喚雷電打最近的敵人（180% 傷害）' },
-  '光': { name: '光明寶盒', color: '#fff6d0', text: '8 秒內所有敵人的位置都會被標出來' },
+  '光': { name: '妙手空空', color: '#fff6d0', text: '偷走最近敵人頭上舉著的道具，變成你手上的' },
   '暗': { name: '虛空之手', color: '#2a2a33', text: '最近的敵人視野變暗（5 秒）' },
-  '通用': { name: '神秘能量', color: '#bbbbbb', text: '恢復 5% 生命值' },
+  '通用': { name: '神秘包裹', color: '#bbbbbb', text: '隨機變成炸彈或黑幕' },
 };
 /** 照片主色 (#rrggbb) → 屬性。白→光、黑→暗、黃→金、綠→木、藍→水、紅→火、棕→土、紫→雷。 */
 export function colorToElement(hex) {

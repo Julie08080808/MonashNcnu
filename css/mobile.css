@@ -1,11 +1,12 @@
 /* 手機（觸控）對戰介面：橫式全螢幕，只留「搖桿＋攻擊／技能／跳躍」。電腦版不受影響。 */
 #rotate-hint { display: none; }
 
-@media (pointer: coarse) {
+/* 電腦和手機共用同一套對戰畫面（滿版、只留搖桿＋按鈕）。想回到電腦原本的版面：把下面這行 @media all 改回 @media (pointer: coarse) */
+@media all {
   html, body { overscroll-behavior: none; }
 
   /* 對戰畫面：3D 佈滿整個螢幕，操作按鈕浮在上面 */
-  .game-screen:not([hidden]) { position: fixed; inset: 0; z-index: 20; padding: 0; margin: 0; max-width: none; background: #000; }
+  .game-screen:not([hidden]) { position: fixed; inset: 0; z-index: 20; padding: 0; margin: 0; width: auto; max-width: none; background: #000; }
   .game-screen .game-header, .game-screen .arena-header, .game-screen .arena-match-tools, .game-screen .arena-tools, .game-screen #gameplay-status { display: none !important; }
   .game-screen .arena { position: absolute; inset: 0; border: 0; border-radius: 0; }
   .game-screen .arena #game { height: 100%; }
@@ -39,3 +40,8 @@ html,body{touch-action:manipulation;-webkit-text-size-adjust:100%}
 
 /* touch-action 不會繼承，要套在每個元素上，iOS 才不會雙擊放大 */
 *{touch-action:manipulation}
+
+/* 電腦版（滑鼠＋鍵盤）：滿版，不要搖桿、普攻／跳躍按鈕、鏡頭按鈕；操作說明改由進場時的「新手教學」顯示 */
+@media (pointer: fine) {
+  #arena-controls { display: none !important; }
+}
