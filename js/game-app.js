@@ -62,6 +62,7 @@ let startPending = false;
 let countdownInterval = null;
 let finishPending = false;
 let finishRetryTimeout = null;
+let matchFinishTimeout = null;
 let gameInitialization = null;
 let lobbyPresence = null;           // Supabase Presence: who is in the room and which hero they picked
 let lobbyPlayers = new Map();       // userId → nickname (from the players table)
@@ -336,7 +337,7 @@ async function leaveToLobby() {
     roomVisit += 1;
     playersChannel = roomChannel = lobbyPresence = null;
     lobbyPlayers = new Map(); lobbyHeroes = new Map();
-    stopCountdown(); clearTimeout(finishRetryTimeout); finishRetryTimeout = null;
+    stopCountdown(); clearFinishTimers();
     gameInitialization = null; destroyGame();
     currentRoomId = null; currentRoomCode = null; isHost = false; playerCount = 0;
     currentRoomStatus = "waiting"; currentStartedAt = null; startPending = false; finishPending = false;
@@ -384,6 +385,13 @@ function stopCountdown() {
     countdownInterval = null;
 }
 
+function clearFinishTimers() {
+    clearTimeout(finishRetryTimeout);
+    clearTimeout(matchFinishTimeout);
+    finishRetryTimeout = null;
+    matchFinishTimeout = null;
+}
+
 function updateCountdown() {
     if (Date.now() < currentStartedAt + ROOM_SAFETY_MS) return;
 
@@ -425,6 +433,7 @@ function handleRoomState(room) {
         if (gameScreen.hidden) showGameScreen();
         startCountdown(room.started_at);
         if (Object.hasOwn(room, "map_data") && !gameInitialization) {
+            const visit = roomVisit;
             const initialization = initializeGame({
                 container: gameContainer,
                 roomId: currentRoomId,
@@ -438,7 +447,15 @@ function handleRoomState(room) {
                 playerIds: [...lobbyPlayers.keys()],
                 onTimer: ms => { showGameTime(ms); },
                 // 對戰結束：房主通知資料庫結束這一局（finish_game 允許房主提前結束），大家一起進結算畫面
-                onMatchOver: () => { if (isHost) setTimeout(() => void finishGame(3), 4000); }
+                onMatchOver: () => {
+                    if (visit !== roomVisit || room.id !== currentRoomId || !isHost ||
+                        currentRoomStatus !== "playing" || matchFinishTimeout !== null) return;
+                    matchFinishTimeout = setTimeout(() => {
+                        if (visit !== roomVisit || room.id !== currentRoomId) return;
+                        matchFinishTimeout = null;
+                        if (isHost) void finishGame(3);
+                    }, 4000);
+                }
             });
             gameInitialization = initialization;
             initialization.catch(error => {
@@ -455,8 +472,7 @@ function handleRoomState(room) {
     destroyGame();
     stopCountdown();
     currentStartedAt = null;
-    clearTimeout(finishRetryTimeout);
-    finishRetryTimeout = null;
+    clearFinishTimers();
     finishStatusElement.textContent = "";
     retryFinishButton.hidden = true;
 
@@ -552,19 +568,17 @@ export async function createRoom(nickname) {
     setButtonsDisabled(true);
 
     try {
-        const user = await getAnonymousUser();
+        await getAnonymousUser();
         let room = null;
 
         for (let attempt = 0; attempt < 10; attempt += 1) {
             const roomCode = generateRoomCode();
             const { data, error } = await supabase
-                .from("rooms")
-                .insert({
-                    room_code: roomCode,
-                    host_id: user.id,
-                    map_data: { template: ["night_market", "city", "park"][Math.floor(Math.random() * 3)], seed: Math.floor(Math.random() * 1e9) }
+                .rpc("create_room", {
+                    p_room_code: roomCode,
+                    p_nickname: nickname,
+                    p_map_data: { template: ["night_market", "city", "park"][Math.floor(Math.random() * 3)], seed: Math.floor(Math.random() * 1e9) }
                 })
-                .select("id, room_code, host_id")
                 .single();
 
             if (!error) {
@@ -572,7 +586,7 @@ export async function createRoom(nickname) {
                 break;
             }
 
-            if (!/duplicate|23505/i.test(error.message || "")) {
+            if (error.code !== "PT409") {
                 throw error;
             }
         }
@@ -580,16 +594,6 @@ export async function createRoom(nickname) {
         if (!room) {
             throw new Error("無法產生唯一房號，請再試一次。");
         }
-
-        const { error: playerError } = await supabase
-            .from("players")
-            .insert({
-                room_id: room.id,
-                user_id: user.id,
-                nickname
-            });
-
-        if (playerError) throw playerError;
 
         await enterRoom(room.id, room.room_code, room.host_id, nickname);
     } catch (error) {
@@ -614,9 +618,9 @@ export async function joinRoom(roomCode, nickname) {
             throw new Error("房號必須是 6 位數字（或留空加入最新的房間）。");
         }
 
-        const user = await getAnonymousUser();
+        await getAnonymousUser();
 
-        let query = supabase.from("rooms").select("id, room_code, status, host_id");
+        let query = supabase.from("rooms").select("id, status");
         query = normalizedCode
             ? query.eq("room_code", normalizedCode)
             : query.eq("status", "waiting").gte("created_at", new Date(Date.now() - 30 * 60 * 1000).toISOString()).order("created_at", { ascending: false }).limit(1);
@@ -635,32 +639,15 @@ export async function joinRoom(roomCode, nickname) {
         }
 
         // 檢查玩家是否已經加入
-        const { data: existingPlayer, error: existingError } =
-            await supabase
-                .from("players")
-                .select("nickname")
-                .eq("room_id", room.id)
-                .eq("user_id", user.id)
-                .maybeSingle();
+        const { data: joined, error: joinError } = await supabase
+            .rpc("join_room", { p_room_id: room.id, p_nickname: nickname })
+            .single();
+        if (joinError) throw joinError;
 
-        if (existingError) throw existingError;
+        const registeredNickname = joined.nickname;
+        await enterRoom(joined.id, joined.room_code, joined.host_id, registeredNickname);
 
-        if (!existingPlayer) {
-            const { error: playerError } = await supabase
-                .from("players")
-                .insert({
-                    room_id: room.id,
-                    user_id: user.id,
-                    nickname
-                });
-
-            if (playerError) throw playerError;
-        }
-
-        const registeredNickname = existingPlayer?.nickname ?? nickname;
-        await enterRoom(room.id, room.room_code, room.host_id, registeredNickname);
-
-        if (existingPlayer && currentRoomId === room.id) {
+        if (joined.already_joined && currentRoomId === room.id) {
             joinInfoElement.textContent = "你已使用此登入身分加入房間，目前暱稱為：" + registeredNickname + "。";
         }
 
@@ -754,8 +741,9 @@ async function finishGame(deadlineRetries = 0) {
         if (error.code === "PT409" && deadlineRetries > 0) {
             // The client clock can reach zero before the database clock.
             finishRetryTimeout = setTimeout(() => {
+                if (visit !== roomVisit || targetRoomId !== currentRoomId) return;
                 finishRetryTimeout = null;
-                if (visit === roomVisit) void finishGame(deadlineRetries - 1);
+                void finishGame(deadlineRetries - 1);
             }, 1000);
             return;
         }
