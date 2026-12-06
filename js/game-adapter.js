@@ -1,5 +1,5 @@
 // index.html 的遊戲畫面：B 的大廳（資料庫 rooms / players）開始遊戲後，在這裡跑完整的多人流程
-//   上傳場景照片 → 選角 → 拍道具 → 倒數 → 對戰 → 結算（和 demo.html 同一套 GameSession / LocalServer）
+//   上傳場景照片 → 選角 → 拍道具 → 倒數 → 對戰 → 結算（GameSession / LocalServer 負責流程與伺服器規則）
 // 房主（資料庫的 host）的分頁負責跑 LocalServer，其他人用房間 id 自動連進來；訊息走 Supabase Realtime（net/RoomBus.js）。
 // 對戰結束時呼叫 onMatchOver(summary)，由 game-app.js 的房主呼叫 finish_game，大家一起進入結算畫面。
 const DEFAULT_MAP = Object.freeze({ template: "night_market", seed: 20261205 });

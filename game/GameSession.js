@@ -16,7 +16,7 @@ export class GameSession {
   /**
    * @param preferredHero 選角階段預設選中的角色（沒給就用上次選的）
    * @param onMatchEnd    對戰結束時呼叫（拿到 ranking），index.html 用來通知資料庫
-   * @param onLeave       按「離開」時呼叫；沒給就重新整理頁面（demo.html 的行為）
+   * @param onLeave       按「離開」時呼叫；沒給就重新整理頁面
    */
   constructor({ engine, ui, rules, items, onStatus = () => {}, preferredHero = null, onMatchEnd = null, onLeave = null }) {
     this.engine = engine; this.ui = ui; this.rules = rules; this.itemTable = items; this.onStatus = onStatus;

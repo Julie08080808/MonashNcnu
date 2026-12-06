@@ -7,7 +7,7 @@ const path = require('path');
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'dist-game');
 const COPY = [
-  'index.html', 'demo.html', 'demo.js', 'maze-engine.js', 'style.css',
+  'index.html', 'maze-engine.js',
   'css', 'js', 'engine', 'characters', 'game', 'net', 'systems', 'ui', 'data',
   'vendor/three/build', 'vendor/three/LICENSE',
   'web/lib/image.js',
